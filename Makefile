@@ -2,7 +2,7 @@ VERSION := $(shell sed -n 's/^const Version = "\(.*\)"/\1/p' internal/cli/cli.go
 PREFIX ?= $(HOME)/.local
 TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: build test install uninstall dist version example vscode vscode-docker vscode-test clean
+.PHONY: build test install uninstall install-skill dist version example vscode vscode-docker vscode-test clean
 
 # 実行ファイル reportmd を作る
 build:
@@ -33,6 +33,14 @@ install: build
 uninstall:
 	rm -f $(PREFIX)/bin/reportmd
 	rm -rf $${XDG_CACHE_HOME:-$(HOME)/.cache}/reportmd
+
+# Claude Code の skill（reportmd の改善点を issue にする）を ~/.claude/skills に入れる。
+# どのプロジェクトで Claude Code を使っていても、reportmd で気づいた点を issue にできるようになる
+SKILLS_DIR ?= $(HOME)/.claude/skills
+install-skill:
+	install -d $(SKILLS_DIR)/reportmd-issue
+	install -m 644 .claude/skills/reportmd-issue/SKILL.md $(SKILLS_DIR)/reportmd-issue/SKILL.md
+	@echo "$(SKILLS_DIR)/reportmd-issue に入れました"
 
 # 各 OS 向けの実行ファイルを dist/ に作る
 dist:

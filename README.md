@@ -438,6 +438,18 @@ TeX の組版については [1] に詳しい。[2]によれば、……。
 
 1つの項目には、`text`・`space`・`fields` のどれか1つを書きます。レイアウトで使っていない `cover` の値があれば、書き間違いに気付けるよう警告を出します。
 
+## Claude Code で使う
+
+レポートを Claude Code と一緒に書いているときに、reportmd のバグや分かりにくい点に気づいたら、Claude Code がこのリポジトリに issue を立てるための skill を [.claude/skills/reportmd-issue](.claude/skills/reportmd-issue/SKILL.md) に置いています。レポートの中身（氏名・学籍番号・本文）は載せず、ダミーの文に置き換えた最小の再現だけを書きます。立てた issue の URL は、返答の最後に知らせます。
+
+レポートを書くプロジェクトで使うには、自分のマシンの Claude Code に入れます。
+
+```bash
+make install-skill      # ~/.claude/skills/reportmd-issue に入れる
+```
+
+クラウド（claude.ai/code）でレポートのリポジトリを開いて使う場合は、そのリポジトリの `.claude/skills/reportmd-issue/SKILL.md` にこのファイルをコピーしてコミットします。issue を立てるには、`gh` から stervan-0/reportmd に書き込める必要があります。
+
 ## 開発
 
 ```bash
