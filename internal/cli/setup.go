@@ -92,7 +92,7 @@ var aptTeX = []string{"texlive-xetex", "texlive-latex-recommended", "texlive-lat
 func aptLaTeXPackage(sty string) string {
 	switch sty {
 	case "xeCJK.sty":
-		return "texlive-lang-chinese"
+		return "texlive-lang-cjk"
 	case "fvextra.sty", "framed.sty":
 		return "texlive-latex-extra"
 	}

@@ -150,3 +150,15 @@ func TestDoctorYesWithoutFix(t *testing.T) {
 		t.Errorf("code = %d, stderr = %q", code, stderr)
 	}
 }
+
+func TestAptLaTeXPackage(t *testing.T) {
+	// Ubuntu 24.04 の dpkg -S で確かめたもの
+	for sty, want := range map[string]string{
+		"xeCJK.sty": "texlive-lang-cjk", "fvextra.sty": "texlive-latex-extra", "framed.sty": "texlive-latex-extra",
+		"fontspec.sty": "texlive-latex-recommended", "xcolor.sty": "texlive-latex-recommended",
+	} {
+		if got := aptLaTeXPackage(sty); got != want {
+			t.Errorf("aptLaTeXPackage(%q) = %q, want %q", sty, got, want)
+		}
+	}
+}
