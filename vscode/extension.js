@@ -265,6 +265,13 @@ function run(args, dir, onStart) {
       return;
     }
     const { child, wsl, docker } = spawned;
+    // 止めた（child.kill を呼んだ）ことを覚えておく。Docker のときは、docker run が SIGTERM をコンテナへ送り、
+    // コンテナが終わってから終了コード（143 など）で終わるので、close の signal は null になる
+    const kill = child.kill.bind(child);
+    child.kill = (signal) => {
+      child.killedByUs = true;
+      return kill(signal);
+    };
     if (onStart) onStart(child);
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
@@ -278,7 +285,7 @@ function run(args, dir, onStart) {
         errorCode: failed && failed.code,
         wsl,
         docker,
-        killed: signal !== null,
+        killed: signal !== null || child.killedByUs === true,
       };
       result.failure = result.killed ? null : failureOf(result);
       if (result.failure) showProblem(result.failure);
@@ -414,8 +421,10 @@ async function check(doc, manual = false) {
     me = child;
     checks.set(file, child);
   });
-  if (checks.get(file) === me) checks.delete(file);
-  if (result.killed || result.failure) return;
+  // 新しい check に置き換えられていたら、この結果は使わない
+  const replaced = checks.get(file) !== me;
+  if (!replaced) checks.delete(file);
+  if (replaced || result.killed || result.failure) return;
   const errors = report(file, result.text);
   if (manual) {
     log(`reportmd check ${path.basename(file)}`, result.text);

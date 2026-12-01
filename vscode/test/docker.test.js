@@ -2,6 +2,7 @@
 // 本物の docker の代わりに、受け取った引数を記録して reportmd のふりをするスクリプト（偽の docker）を PATH に置く。
 //   - docker run：--mount で見せたフォルダと -w から、文書のフォルダを求め、build なら PDF を作る。
 //     環境変数 FAKE_DOCKER で、イメージがない・Docker が動いていないふりもする
+//     slow-check なら、SIGTERM を受け取るまで終わらず、受け取ったら本物の docker run のように終了コード 143 で終わる
 //   - docker kill：受け取った引数を記録するだけ
 // 偽の docker はシェルスクリプトなので、Windows では飛ばす。
 const test = require('node:test');
@@ -20,6 +21,7 @@ case "$1" in
 esac
 case "$FAKE_DOCKER" in
   no-image) echo "docker: Error response from daemon: No such image: reportmd:latest" >&2; exit 125 ;;
+  slow-check) trap 'exit 143' TERM; while :; do sleep 0.1; done ;;
   no-daemon) echo "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running" >&2; exit 1 ;;
 esac
 source= work=
@@ -136,6 +138,22 @@ test('Docker で実行する', { skip }, async (t) => {
     await waitFor(() => calls().includes(`kill ${name}`), 'docker kill');
     await waitFor(() => child.exitCode !== null || child.signalCode !== null, '監視のプロセスの終了');
     mock.settings.openPdf = 'none';
+  });
+
+  await t.test('止めた check は、終了コード 143 で終わっても（signal が null でも）結果を使わない', async () => {
+    const file = write('e.reportmd', '本文\n');
+    const doc = await open(file);
+    fs.writeFileSync(logFile, '');
+    mock.record.messages.length = 0;
+    process.env.FAKE_DOCKER = 'slow-check';
+    const first = mock.commands.get('reportmd.check')();
+    await waitFor(() => calls().some((l) => l.endsWith('reportmd check e.reportmd')), '1回目の check の開始');
+    delete process.env.FAKE_DOCKER;
+    // 次の check が、終わっていない1回目の check を止める
+    await mock.events.save.fire(doc);
+    await first;
+    assert.ok(calls().some((l) => l.startsWith('kill ')), calls().join('\n'));
+    assert.deepStrictEqual(mock.record.messages.filter((m) => m.kind !== 'status'), []);
   });
 
   await t.test('イメージがない・Docker が動いていないことを知らせる', async () => {
