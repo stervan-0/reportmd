@@ -38,8 +38,8 @@ uninstall:
 # どのプロジェクトで Claude Code を使っていても、reportmd で気づいた点を issue にできるようになる
 SKILLS_DIR ?= $(HOME)/.claude/skills
 install-skill:
-	install -d $(SKILLS_DIR)/reportmd-issue
-	install -m 644 .claude/skills/reportmd-issue/SKILL.md $(SKILLS_DIR)/reportmd-issue/SKILL.md
+	install -d "$(SKILLS_DIR)/reportmd-issue"
+	install -m 644 skills/reportmd-issue/SKILL.md "$(SKILLS_DIR)/reportmd-issue/SKILL.md"
 	@echo "$(SKILLS_DIR)/reportmd-issue に入れました"
 
 # 各 OS 向けの実行ファイルを dist/ に作る

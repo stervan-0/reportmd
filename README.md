@@ -440,15 +440,15 @@ TeX の組版については [1] に詳しい。[2]によれば、……。
 
 ## Claude Code で使う
 
-レポートを Claude Code と一緒に書いているときに、reportmd のバグや分かりにくい点に気づいたら、Claude Code がこのリポジトリに issue を立てるための skill を [.claude/skills/reportmd-issue](.claude/skills/reportmd-issue/SKILL.md) に置いています。レポートの中身（氏名・学籍番号・本文）は載せず、ダミーの文に置き換えた最小の再現だけを書きます。立てた issue の URL は、返答の最後に知らせます。
+レポートを Claude Code と一緒に書いているときに、reportmd のバグや分かりにくい点に気づいたら、Claude Code がこのリポジトリに issue を立てるための skill を [skills/reportmd-issue](skills/reportmd-issue/SKILL.md) に置いています。issue は誰でも読めるので、レポートの中身（氏名・学籍番号・本文）やパス・ホスト名は載せず、ダミーの文で作り直した最小の再現だけを書きます。立てた issue の URL は、返答の最後に知らせます。
 
-レポートを書くプロジェクトで使うには、自分のマシンの Claude Code に入れます。
+reportmd 自体の開発中に呼ばれないよう、`.claude/skills` ではなく `skills/` に置いています。レポートを書くプロジェクトで使うには、自分のマシンの Claude Code に入れます。
 
 ```bash
 make install-skill      # ~/.claude/skills/reportmd-issue に入れる
 ```
 
-クラウド（claude.ai/code）でレポートのリポジトリを開いて使う場合は、そのリポジトリの `.claude/skills/reportmd-issue/SKILL.md` にこのファイルをコピーしてコミットします。issue を立てるには、`gh` から stervan-0/reportmd に書き込める必要があります。
+クラウド（claude.ai/code）でレポートのリポジトリを開いて使う場合は、そのリポジトリの `.claude/skills/reportmd-issue/SKILL.md` にこのファイルをコピーしてコミットします。このリポジトリは public なので、GitHub にログインしていれば issue を立てられます。ただし、クラウドのセッションは GitHub のアクセスが開いたリポジトリに限られるので、issue を立てるときに reportmd へのアクセスを足す承認を求められます。
 
 ## 開発
 
