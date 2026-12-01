@@ -256,21 +256,31 @@ function resolveDocker(dir, env) {
 }
 
 /**
- * dockerFailure は、docker で実行した結果が、reportmd を動かせなかった（イメージがない・Docker が動いていない）ことを
- * 表しているかどうか。表していれば 'no-image' か 'no-daemon'、そうでなければ null。
+ * dockerFailure は、docker で実行した結果が、reportmd を動かせなかったことを表しているかどうか。
+ * 表していれば、その理由を返す。そうでなければ（reportmd が動いて終わった）null。
+ *   'no-docker'：docker コマンドが見つからない（WSL のシェルの「not found」や、Docker Desktop の WSL integration が
+ *                オフのときに WSL の中の docker が出す案内）
+ *   'no-permission'：Docker を使う権限がない（Linux で docker グループに入っていない）
+ *   'no-daemon'：Docker が動いていない
+ *   'no-image'：イメージがない
+ *   'docker-error'：そのほか、docker run がコンテナを動かせなかった（終了コード 125）
  * docker run は、コンテナを動かせなかったとき終了コード 125 で終わる（reportmd 自身の終了コードは 0〜2）。
- * Docker が動いていないときの終了コードは、版や OS によって 1 のこともある。
+ * Docker が動いていない・権限がないときの終了コードは、版や OS によって 1 のこともあるので、文言で見分ける。
  * @param {string} text docker の出力
  * @param {number | null} exitCode
- * @returns {'no-image' | 'no-daemon' | null}
+ * @returns {'no-docker' | 'no-permission' | 'no-daemon' | 'no-image' | 'docker-error' | null}
  */
 function dockerFailure(text, exitCode) {
   if (exitCode === 0 || exitCode === null) return null;
+  if (exitCode === 127 && /docker: (?:command )?not found/.test(text)) return 'no-docker';
+  if (/The command 'docker' could not be found in this WSL/.test(text)) return 'no-docker';
+  if (/permission denied while trying to connect to the docker/i.test(text)) return 'no-permission';
   if (/Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|docker daemon is not running|Is the docker daemon running/i.test(text)) {
     return 'no-daemon';
   }
-  if (exitCode === 125 && /No such image|Unable to find image|pull access denied/i.test(text)) return 'no-image';
-  return null;
+  if (exitCode !== 125) return null;
+  if (/No such image|Unable to find image|pull access denied/i.test(text)) return 'no-image';
+  return 'docker-error';
 }
 
 /**

@@ -216,6 +216,7 @@ function spawnInDocker(args, dir, env, wslCommand) {
     const rootWsl = wslLocation(root);
     const base = rootWsl && rootWsl.distro.toLowerCase() === wsl.distro.toLowerCase() ? rootWsl.path : wsl.path;
     dockerArgs = dockerRun({ image, name, root: base, dir: wsl.path, platform: 'linux' }, args);
+    if (dockerArgs === null) dockerArgs = dockerRun({ image, name, root: wsl.path, dir: wsl.path, platform: 'linux' }, args);
   } else {
     const user = typeof process.getuid === 'function' ? `${process.getuid()}:${process.getgid()}` : undefined;
     dockerArgs = dockerRun({ image, name, root, dir, platform: process.platform, user }, args);
@@ -281,7 +282,10 @@ function run(args, dir, onStart) {
         killed: signal !== null,
       };
       result.failure = result.killed ? null : failureOf(result);
-      if (result.failure) showProblem(result.failure);
+      if (result.failure) {
+        if (docker) log(`reportmd ${args.join(' ')}（Docker）`, result.text);
+        showProblem(result.failure);
+      }
       else if (docker && code !== null) clearDockerProblems();
       resolve(result);
     });
@@ -289,11 +293,11 @@ function run(args, dir, onStart) {
 }
 
 // failureOf は、実行の結果から、reportmd を動かせなかった理由を返す（動かせたなら null）。
-//   'no-reportmd'：reportmd が見つからない　'no-docker'：docker が見つからない
-//   'no-image'：Docker のイメージがない　'no-daemon'：Docker が動いていない
+// 'no-reportmd'：reportmd が見つからない。Docker のときは lib/command.js の dockerFailure の理由。
+// Docker のときは、WSL の終了コード 127 だけでは docker が見つからないとはしない（コンテナの中のコマンドの 127 もある）。
 function failureOf({ errorCode, exitCode, wsl, docker, text }) {
-  if (isNotFound({ errorCode, exitCode, wsl })) return docker ? 'no-docker' : 'no-reportmd';
-  return docker ? dockerFailure(text || '', exitCode) : null;
+  if (docker) return errorCode === 'ENOENT' ? 'no-docker' : dockerFailure(text || '', exitCode);
+  return isNotFound({ errorCode, exitCode, wsl }) ? 'no-reportmd' : null;
 }
 
 // showProblem は、reportmd を動かせない理由を通知する（同じ理由は1回だけ）。
@@ -307,20 +311,23 @@ function showProblem(failure) {
     'bad-image': [`設定 reportmd.docker.image（${image}）は、Docker のイメージの名前として使えません。`, 'reportmd.docker.image'],
     'no-image': [`Docker のイメージ ${image} がありません。reportmd のリポジトリのフォルダで docker build -t ${image} . を実行して、イメージを作ってください。`, 'reportmd.docker.image'],
     'no-daemon': ['Docker が動いていません。Docker（Docker Desktop）を起動してください。', null],
+    'no-permission': ['Docker を使う権限がありません。docker グループに入っているか確かめてください（入ったあとは、ログインし直します）。', null],
+    'docker-error': ['Docker で reportmd を実行できませんでした（docker のエラーは「出力」パネルにあります）。', null],
   };
   const [text, setting] = messages[failure];
   const open = '設定を開く';
-  const actions = setting ? [open] : [];
-  vscode.window
-    .showErrorMessage(text, ...actions)
-    .then((choice) => choice === open && vscode.commands.executeCommand('workbench.action.openSettings', setting));
+  const show = '出力を表示';
+  const actions = setting ? [open] : [show];
+  vscode.window.showErrorMessage(text, ...actions).then((choice) => {
+    if (choice === open) vscode.commands.executeCommand('workbench.action.openSettings', setting);
+    if (choice === show) output.show(true);
+  });
 }
 
 // clearDockerProblems は、Docker で実行できたので、イメージがない・Docker が動いていないの通知を、また出せるようにする
 // （あとで Docker を止めたときなどに、もう一度知らせる）。
 function clearDockerProblems() {
-  shownProblems.delete('no-image');
-  shownProblems.delete('no-daemon');
+  for (const failure of ['no-image', 'no-daemon', 'no-permission', 'docker-error']) shownProblems.delete(failure);
 }
 
 // log は、出力パネルに、実行したコマンドと結果を書く。
