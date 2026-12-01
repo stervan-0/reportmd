@@ -447,7 +447,7 @@ make test      # go vet と go test
 
 リリースは、Version を上げたコミットを main に入れてから、GitHub Actions のワークフロー（`.github/workflows/release.yml`）で作ります。全 OS 向けの実行ファイル・`.vsix`・`SHA256SUMS` が Releases に置かれます。始め方は次の2つです。
 
-- **Actions のタブから**：release を選び、「Run workflow」を押します（ブランチは `main` のまま）。タグの欄が空なら、`internal/cli/cli.go` の Version から `v0.23.0` のようなタグにします。そのタグがまだなければ、ビルドとテストがすべて通ったあとで、`main` の今のコミットにタグを作ります（途中で失敗したら、タグは作りません）。既にあるタグを書くと、そのタグで作り直します。
+- **Actions のタブから**：release を選び、「Run workflow」を押します（ブランチは `main` のまま）。タグの欄が空なら、`internal/cli/cli.go` の Version から `v0.23.0` のようなタグにします。そのタグがまだなければ、ビルドとテストがすべて通ったあとで、`main` の今のコミットにタグを作ります（途中で失敗したら、タグは作りません）。既にあるタグを書くと、そのタグで作り直します（このワークフローを加えた後のタグ、v0.23.0 以降に限ります）。
 - **タグの push で**：
 
   ```bash

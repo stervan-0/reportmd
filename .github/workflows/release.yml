@@ -37,9 +37,10 @@ on:
 permissions:
   contents: read
 
-# 同じタグ（手動でタグを空にした実行は、同じブランチ）のリリースを、同時に作らない
+# リリースは1つずつ作る（タグの欄を空にした手動の実行は、始まるまでタグが決まらないので、
+# タグごとではなく、すべての実行を1つの組にする）
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release
 
 env:
   # 配る実行ファイルを作る Go の版。標準ライブラリの修正を取り込むため、新しい版が出たら上げる
@@ -76,7 +77,8 @@ jobs:
           else
             version=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/cli/cli.go)
             tag=${INPUT_TAG:-v$version}
-            if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            # 改行を含む値も通さないように、grep（1行ずつ見る）ではなく、値の全体を確かめる
+            if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
               echo "::error::タグの形が正しくありません: $tag（例: v0.23.0、v0.24.0-rc.1）"
               exit 1
             fi
@@ -227,10 +229,25 @@ jobs:
       - name: チェックサムを作る
         run: cd dist && sha256sum * > SHA256SUMS
 
-      # 手動の実行で、まだないタグは、ビルドとテストがすべて通ったここで作る
+      # 手動の実行で、まだないタグは、ビルドとテストがすべて通ったここで作る。
+      # 「Re-run failed jobs」で動かし直したときは、前の実行で作ったタグが既にあるので、
+      # 同じコミットを指していれば作るのを飛ばし、別のコミットを指していれば止める
       - name: タグを作る
         if: env.CREATE_TAG == 'true'
-        run: gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+        shell: bash
+        run: |
+          if current=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha 2>&1); then
+            if [ "$current" != "$SHA" ]; then
+              echo "::error::タグ $TAG は既に別のコミット（$current）にあります"
+              exit 1
+            fi
+            echo "タグ $TAG は既にあります（コミット $SHA）"
+          elif printf '%s' "$current" | grep -q 'HTTP 404\|HTTP 422'; then
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" --silent
+          else
+            echo "::error::タグ $TAG を確かめられません: $current"
+            exit 1
+          fi
 
       - name: リリースを作る
         # bash -eo pipefail で動かし、途中の gh の失敗も見逃さない
