@@ -19,6 +19,7 @@ reportmd（Markdown で大学のレポートを書いて PDF にするツール�
 ## 必要なもの
 
 - reportmd 本体（`make install` で入れたもの）。拡張機能は `reportmd` コマンドを呼び出します。
+  - または、Docker と reportmd のイメージ（下の「Docker で使う」）。reportmd・Pandoc・XeLaTeX を入れなくても使えます。
 - WSL のフォルダを使う場合は、次のどちらでも動きます。
   - **WSL に接続した VS Code**（左下が「WSL: Ubuntu」の状態。おすすめ）：拡張機能は WSL の中で動きます。
   - Windows の VS Code で `\\wsl.localhost\...` のフォルダを直接開いた場合：`wsl.exe` を通して WSL の中の reportmd を実行します。
@@ -46,6 +47,8 @@ VS Code の拡張機能ビューの「…」メニュー →「VSIX からのイ
 | 設定 | 説明 |
 | --- | --- |
 | `reportmd.path` | reportmd コマンドのパス。空なら `reportmd` を PATH から探し、見つからなければ `~/.local/bin/reportmd`（Linux・macOS）を使う（下の「reportmd の探し方」）。ユーザーの設定でだけ指定できます（ワークスペースの設定には書けません） |
+| `reportmd.docker.enabled` | reportmd を Docker のイメージの中で実行する（既定 `false`。下の「Docker で使う」）。オンのときは `reportmd.path` を使いません。ユーザーの設定でだけ指定できます |
+| `reportmd.docker.image` | `reportmd.docker.enabled` がオンのときに使うイメージ（既定 `reportmd`）。ユーザーの設定でだけ指定できます |
 | `reportmd.checkOnSave` | 保存するたびに誤りを調べる（既定 `true`） |
 | `reportmd.openPdf` | 「PDF を生成」「監視を開始」で生成した PDF を開く場所。`preview`（VS Code の横のプレビュー。既定）・`external`（OS の PDF ビューア）・`none` |
 | `reportmd.liveUpdate` | プレビュー・監視の間は、保存しなくても入力するたびに PDF を作り直す（既定 `true`。オフにすると保存したときだけ） |
@@ -58,6 +61,32 @@ VS Code の拡張機能ビューの「…」メニュー →「VSIX からのイ
 - どこにも見つからなければ、reportmd を実行せずに、インストールか `reportmd.path` の設定を促す通知を出します。
 - Windows で `\\wsl.localhost\...` のフォルダを開いている場合は、`reportmd.path`（空なら `reportmd`）を WSL の中のログインシェルに渡し、WSL の PATH から探します。
 - 信頼していないフォルダ（VS Code の制限モード）では、拡張機能は動きません。フォルダを信頼すると使えるようになります。
+
+### Docker で使う
+
+reportmd・Pandoc・XeLaTeX を入れずに、Docker のイメージの中の reportmd を使えます。
+
+1. reportmd のリポジトリのフォルダで `docker build -t reportmd .` を実行して、イメージを作ります（最上位の README の「Docker で使う」）。
+2. VS Code のユーザーの設定（`settings.json`）に次を書きます。
+
+   ```json
+   "reportmd.docker.enabled": true
+   ```
+
+   WSL に接続した VS Code（左下が「WSL: Ubuntu」の状態）では、ユーザーの設定ではなく、リモートの設定（設定画面の「リモート [WSL: Ubuntu]」のタブ。コマンド「基本設定: リモート設定を開く」）に書きます。ユーザーの設定に書いても、このウィンドウでは使われません（`reportmd.path` も同じです）。
+
+あとは、ふつうに入れたときと同じように、誤りの表示・PDF の生成・監視・プレビューが使えます。拡張機能は、次のように `docker run` を実行します。
+
+- 文書のあるワークスペースのフォルダ（文書がワークスペースの外なら、文書のフォルダ）を、コンテナの `/work` に見せて、文書のフォルダに当たる場所で reportmd を実行します。そのため、ワークスペースのフォルダより上のファイル（`../../図/a.png` など）は使えません。
+- Linux・macOS では、できた PDF が自分の持ち物になるよう、自分の利用者の番号でコンテナを動かします（`--user`）。rootless モードの Docker や Podman では、このためにレポートのフォルダに書き込めないことがあります（この拡張機能の Docker 対応は、ふつうの Docker と Docker Desktop を前提にしています）。
+- イメージがないときに、Docker Hub から同じ名前のイメージを取ってくることはしません（`--pull never`）。イメージがない・Docker が動いていない・Docker を使う権限がない・`docker` コマンドが見つからないときは、そのことを通知します。そのほかの理由で `docker run` が失敗したときは、docker のエラーを「出力」パネルに書いて通知します。
+- 監視を止めると、コンテナも止めます（`docker kill`）。
+- `reportmd.openPdf` が `external` のときは、コンテナの中からは PDF ビューアを開けないので、拡張機能が PDF を開きます。
+- 監視中に `reportmd.docker.enabled`・`reportmd.docker.image` を変えたときは、監視を止めて始め直すと、新しい設定で動きます。
+- 保存のたびの誤りの検査（`reportmd.checkOnSave`）も、毎回コンテナを起動します。コンテナを起動するぶん、ふつうに入れたときより結果が出るまで少し長くかかります。
+- 使えるフォントは、イメージに入っているものだけです（最上位の README の「Docker で使う」の注意）。
+- `docker` は PATH から探します。macOS で見つからないときは、Docker Desktop と Homebrew の場所も探します。
+- Windows で `\\wsl.localhost\...` のフォルダを開いている場合は、WSL の中の `docker` を使います（Docker Desktop の「WSL integration」を有効にしておきます）。WSL に接続した VS Code では、WSL の中で動くので、Linux と同じです。
 
 ## 開発
 

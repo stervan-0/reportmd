@@ -1,7 +1,22 @@
 // reportmd を実行するコマンドラインの組み立てのテスト。
 const test = require('node:test');
 const assert = require('node:assert');
-const { wslLocation, commandLine, findInPath, resolveExecutable, wslExecutable, isNotFound } = require('../lib/command');
+const cp = require('node:child_process');
+const {
+  wslLocation,
+  commandLine,
+  findInPath,
+  resolveExecutable,
+  wslExecutable,
+  isNotFound,
+  validDockerImage,
+  containerPath,
+  mountOption,
+  dockerRun,
+  resolveDocker,
+  dockerFailure,
+  DOCKER_WSL_SCRIPT,
+} = require('../lib/command');
 
 test('WSL のフォルダを指す Windows のパス', () => {
   assert.deepStrictEqual(wslLocation('\\\\wsl.localhost\\Ubuntu\\home\\sou\\レポート'), { distro: 'Ubuntu', path: '/home/sou/レポート' });
@@ -131,4 +146,100 @@ test('reportmd が見つからないこと', () => {
   assert.ok(isNotFound({ exitCode: 127, wsl: true }));
   assert.ok(!isNotFound({ exitCode: 127, wsl: false }));
   assert.ok(!isNotFound({ exitCode: 1, wsl: true }));
+});
+
+// --- Docker ---------------------------------------------------------------
+
+test('Docker のイメージの名前', () => {
+  for (const ok of ['reportmd', 'reportmd:latest', 'ghcr.io/sou/reportmd:0.23.0', 'reportmd@sha256:0123abcd', 'my_reportmd.v2']) {
+    assert.strictEqual(validDockerImage(ok), true, ok);
+  }
+  // オプションと取り違えるもの・空白を含むもの
+  for (const ng of ['', '-v', '--privileged', 'report md', ':latest']) assert.strictEqual(validDockerImage(ng), false, ng);
+});
+
+test('コンテナの中の作業フォルダ', () => {
+  assert.strictEqual(containerPath('/home/sou/ws', '/home/sou/ws', 'linux'), '/work');
+  assert.strictEqual(containerPath('/home/sou/ws', '/home/sou/ws/レポート/第1回', 'linux'), '/work/レポート/第1回');
+  assert.strictEqual(containerPath('C:\\Users\\sou\\ws', 'C:\\Users\\sou\\ws\\r', 'win32'), '/work/r');
+  assert.strictEqual(containerPath('C:\\Users\\sou\\ws', 'c:\\users\\sou\\WS\\r', 'win32'), '/work/r');
+  // root の外
+  assert.strictEqual(containerPath('/home/sou/ws', '/home/sou/other', 'linux'), null);
+  assert.strictEqual(containerPath('/home/sou/ws', '/home/sou/ws2', 'linux'), null);
+  assert.strictEqual(containerPath('C:\\ws', 'D:\\ws', 'win32'), null);
+  // 「..」で始まる名前のフォルダは、root の中
+  assert.strictEqual(containerPath('/home/sou/ws', '/home/sou/ws/..a', 'linux'), '/work/..a');
+});
+
+test('--mount の値（, と " を含むパスは囲む）', () => {
+  assert.strictEqual(mountOption('/home/sou/ws', '/work'), 'type=bind,source=/home/sou/ws,target=/work');
+  assert.strictEqual(mountOption('C:\\Users\\sou\\my ws', '/work'), 'type=bind,source=C:\\Users\\sou\\my ws,target=/work');
+  assert.strictEqual(mountOption('/home/sou/a,b"c', '/work'), 'type=bind,"source=/home/sou/a,b""c",target=/work');
+});
+
+test('docker run の引数', () => {
+  const options = { image: 'reportmd', name: 'reportmd-vscode-1-ab', root: '/home/sou/ws', dir: '/home/sou/ws/r', platform: 'linux', user: '1000:1000' };
+  assert.deepStrictEqual(dockerRun(options, ['watch', 'a b.reportmd', '--stdin']), [
+    'run', '--rm', '-i', '--init', '--pull', 'never', '--name', 'reportmd-vscode-1-ab',
+    '--mount', 'type=bind,source=/home/sou/ws,target=/work', '-w', '/work/r', '--user', '1000:1000',
+    'reportmd', 'watch', 'a b.reportmd', '--stdin',
+  ]);
+  // Windows では --user を付けない
+  const win = dockerRun({ ...options, root: 'C:\\ws', dir: 'C:\\ws', platform: 'win32', user: undefined }, ['check', 'a.reportmd']);
+  assert.ok(!win.includes('--user'));
+  assert.deepStrictEqual(win.slice(win.indexOf('--mount'), win.indexOf('--mount') + 4), ['--mount', 'type=bind,source=C:\\ws,target=/work', '-w', '/work']);
+  // 文書のフォルダが root の外なら null
+  assert.strictEqual(dockerRun({ ...options, dir: '/tmp' }, ['check', 'a.reportmd']), null);
+});
+
+test('Windows で WSL のフォルダを開いた場合は、WSL の中の docker に、WSL の利用者の --user を付けて実行する', () => {
+  const args = dockerRun({ image: 'reportmd', name: 'n', root: '/home/sou/ws', dir: '/home/sou/ws', platform: 'linux' }, ['check', 'a.reportmd']);
+  const line = commandLine('docker', args, '\\\\wsl.localhost\\Ubuntu\\home\\sou\\ws', 'win32', 'wsl.exe', DOCKER_WSL_SCRIPT);
+  assert.deepStrictEqual(line.args.slice(0, 9), ['-d', 'Ubuntu', '--cd', '/home/sou/ws', '-e', 'bash', '-lc', DOCKER_WSL_SCRIPT, 'docker']);
+  // スクリプトを bash で動かすと、run の直後に --user が入る
+  const result = cp.spawnSync('bash', ['-c', DOCKER_WSL_SCRIPT.replace(/^exec "\$0"/, 'printf "%s\\n"'), 'docker', ...args], { encoding: 'utf8' });
+  if (result.error) return; // bash がない環境（Windows）では、組み立てだけを確かめる
+  const id = (flag) => cp.spawnSync('id', [flag], { encoding: 'utf8' }).stdout.trim();
+  assert.deepStrictEqual(result.stdout.trim().split('\n'), ['run', '--user', `${id('-u')}:${id('-g')}`, ...args.slice(1)]);
+});
+
+test('docker を探す', () => {
+  const linux = (files, envPath = '/usr/bin:/bin') => env(files, envPath);
+  assert.strictEqual(resolveDocker('/home/sou/r', linux(['/usr/bin/docker'])), '/usr/bin/docker');
+  assert.strictEqual(resolveDocker('/home/sou/r', linux([])), null);
+  // 文書のフォルダの docker は使わない
+  assert.strictEqual(resolveDocker('/home/sou/r', linux(['/home/sou/r/docker'], ':/usr/bin')), null);
+  // macOS で、PATH になければ Docker Desktop の場所
+  const mac = env(['/Applications/Docker.app/Contents/Resources/bin/docker'], '/usr/bin:/bin', 'darwin');
+  assert.strictEqual(resolveDocker('/Users/sou/r', mac), '/Applications/Docker.app/Contents/Resources/bin/docker');
+  assert.strictEqual(resolveDocker('/Users/sou/r', env(['/Users/sou/.docker/bin/docker'], '/usr/bin', 'darwin', { home: '/Users/sou' })), '/Users/sou/.docker/bin/docker');
+  // Linux では、PATH の外を探さない
+  assert.strictEqual(resolveDocker('/home/sou/r', linux(['/usr/local/bin/docker'])), null);
+  // Windows
+  const win = env(['C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe'], 'C:\\Windows;C:\\Program Files\\Docker\\Docker\\resources\\bin', 'win32');
+  assert.strictEqual(resolveDocker('C:\\r', win), 'C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe');
+  // Windows で WSL のフォルダなら、WSL の中の docker
+  assert.strictEqual(resolveDocker('\\\\wsl$\\Ubuntu\\r', env([], '', 'win32')), 'docker');
+});
+
+test('Docker で reportmd を動かせなかったこと', () => {
+  assert.strictEqual(dockerFailure('Unable to find image \'reportmd:latest\' locally\ndocker: Error response from daemon: No such image: reportmd:latest', 125), 'no-image');
+  assert.strictEqual(dockerFailure('failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running', 1), 'no-daemon');
+  assert.strictEqual(dockerFailure('docker: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 125), 'no-daemon');
+  assert.strictEqual(dockerFailure('error during connect: this error may indicate that the docker daemon is not running', 1), 'no-daemon');
+  // reportmd 自身のエラー（文書に「No such image」と書いてあっても、終了コードが 125 でなければ違う）
+  assert.strictEqual(dockerFailure('a.reportmd:3: error: No such image: fig.png', 1), null);
+  assert.strictEqual(dockerFailure('a.pdf を出力しました', 0), null);
+  assert.strictEqual(dockerFailure('', null), null);
+  // 権限がない（Linux で docker グループに入っていない）
+  assert.strictEqual(dockerFailure('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock', 1), 'no-permission');
+  assert.strictEqual(dockerFailure('docker: permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock', 126), 'no-permission');
+  // そのほかの docker run の失敗（終了コード 125）
+  assert.strictEqual(dockerFailure('docker: invalid reference format: repository name must be lowercase.', 125), 'docker-error');
+  assert.strictEqual(dockerFailure('unknown flag: --pull', 125), 'docker-error');
+  // WSL の中に docker がない
+  assert.strictEqual(dockerFailure('bash: line 1: exec: docker: not found', 127), 'no-docker');
+  assert.strictEqual(dockerFailure("The command 'docker' could not be found in this WSL 2 distro.\nWe recommend to activate the WSL integration in Docker Desktop settings.", 1), 'no-docker');
+  // コンテナの中のコマンドの 127 は、docker が見つからないこととは違う
+  assert.strictEqual(dockerFailure('exec: "reportmd": executable file not found in $PATH', 127), null);
 });

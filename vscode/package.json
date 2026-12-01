@@ -134,6 +134,18 @@
           "markdownDescription": "reportmd コマンドのパス。空なら `reportmd`（PATH から探す。見つからなければ `~/.local/bin/reportmd`）。Windows で WSL のフォルダを開いている場合は、WSL の中のパスを書く。ユーザーの設定でだけ指定できる（ワークスペースの設定には書けない）",
           "scope": "machine"
         },
+        "reportmd.docker.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "reportmd を、Docker のイメージ（`reportmd.docker.image`）の中で実行する（`docker run`）。reportmd・Pandoc・XeLaTeX を入れなくても使える。オンのときは `reportmd.path` を使わない。ユーザーの設定でだけ指定できる（ワークスペースの設定には書けない）",
+          "scope": "machine"
+        },
+        "reportmd.docker.image": {
+          "type": "string",
+          "default": "reportmd",
+          "markdownDescription": "`reportmd.docker.enabled` がオンのときに使う Docker のイメージ。reportmd のリポジトリのフォルダで `docker build -t reportmd .` を実行して作ったもの。ユーザーの設定でだけ指定できる（ワークスペースの設定には書けない）",
+          "scope": "machine"
+        },
         "reportmd.checkOnSave": {
           "type": "boolean",
           "default": true,

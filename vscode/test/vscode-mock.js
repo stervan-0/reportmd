@@ -119,7 +119,7 @@ function createMock() {
     close: new Emitter(),
     activeEditor: new Emitter(),
   };
-  const record = { messages: [], executed: [], output: [], panels: [], watchers: [] };
+  const record = { messages: [], executed: [], output: [], panels: [], watchers: [], opened: [] };
   const diagnostics = new Map(); // fsPath → Diagnostic[]
   const commands = new Map();
   const settings = {};
@@ -172,8 +172,23 @@ function createMock() {
         dispose() {},
       }),
     },
+    env: {
+      // OS の既定のアプリで開く代わり。開いたものを opened に記録する
+      openExternal: async (uri) => {
+        record.opened.push(uri.fsPath);
+        return true;
+      },
+    },
     workspace: {
       textDocuments: [],
+      workspaceFolders: [], // { uri } の配列。テストから加える
+      getWorkspaceFolder: (uri) => {
+        const path = require('node:path');
+        return vscode.workspace.workspaceFolders.find((f) => {
+          const rel = path.relative(f.uri.fsPath, uri.fsPath);
+          return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+        });
+      },
       getConfiguration: () => ({ get: (key, fallback) => (key in settings ? settings[key] : fallback) }),
       openTextDocument: async (uri) => new TextDocument(uri.fsPath),
       // ファイルの変更の監視の代わり。テストから change を呼んで、変更を知らせる
