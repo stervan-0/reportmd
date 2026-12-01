@@ -151,7 +151,7 @@ Docker で使うときの注意：
   ```
 
 - `--keep-temp` で残した一時ファイルは、そのままではコンテナと一緒に消えます。`-e TMPDIR=/work` を `docker run` に足すと、レポートのフォルダの中に残ります。このとき「一時ファイルを残しました: /work/reportmd-…」と表示されますが、`/work` はコンテナから見たレポートのフォルダのことなので、レポートのフォルダの中の `reportmd-…` を見てください。
-- VS Code 拡張機能は `reportmd` を直接起動するので、Docker 版では使えません（上の関数も見えません）。VS Code で使うときは、「ダウンロード」の実行ファイルを PATH に置くか、`make install` で入れてください（Windows で WSL のフォルダを開くときは、WSL の中に入れます）。
+- VS Code 拡張機能から Docker 版を使うときは、VS Code のユーザーの設定で `reportmd.docker.enabled` をオンにします（上の関数は見えないので、拡張機能が `docker run` を実行します）。イメージの名前を `reportmd` 以外にしたときは、`reportmd.docker.image` に書きます。詳しくは [vscode/README.md](vscode/README.md) の「Docker で使う」を参照してください。
 - 時刻（監視中の「[15:04:05] 変更を検出しました」など）は日本時間です。変えるときは `-e TZ=UTC` のように指定します。
 - reportmd を新しくしたら、`git pull` のあとに `docker build -t reportmd .` をもう一度実行します。古いイメージのままかどうかは `reportmd --version` で確かめられます。
 
@@ -216,7 +216,7 @@ Node.js を入れていない場合は `make vscode-docker` を使います。`n
 docker run --rm -v "$($PWD.ProviderPath)\vscode:/out" node:22 sh /out/scripts/package-in-docker.sh
 ```
 
-[Releases](https://github.com/stervan-0/reportmd/releases) の `.vsix` を使えば、自分で作る必要はありません。VS Code の拡張機能ビューの「…」→「VSIX からのインストール...」で入れます。拡張機能が呼び出す reportmd は、ローカルに入れたもの（「ダウンロード」の実行ファイルを PATH に置いたもの、または `make install` で入れたもの）です。PATH 以外に置いた場合は、設定の `reportmd.path` にそのパスを書きます。Docker のイメージの reportmd は使えません。
+[Releases](https://github.com/stervan-0/reportmd/releases) の `.vsix` を使えば、自分で作る必要はありません。VS Code の拡張機能ビューの「…」→「VSIX からのインストール...」で入れます。拡張機能が呼び出す reportmd は、ローカルに入れたもの（「ダウンロード」の実行ファイルを PATH に置いたもの、または `make install` で入れたもの）です。PATH 以外に置いた場合は、設定の `reportmd.path` にそのパスを書きます。Docker のイメージの reportmd を使うときは、設定の `reportmd.docker.enabled` をオンにします（上の「Docker で使う」）。
 
 ## 記法
 

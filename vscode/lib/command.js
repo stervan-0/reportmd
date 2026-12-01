@@ -31,15 +31,16 @@ function wslLocation(windowsPath) {
  * @param {string} dir
  * @param {string} platform process.platform
  * @param {string} [wslCommand] wsl.exe のパス（wslExecutable で決めたもの）
+ * @param {string} [wslScript] WSL のフォルダの場合に、bash -lc に渡すスクリプト（$0 が executable、$@ が args）
  * @returns {{command: string, args: string[], cwd: string | undefined, wsl: boolean}}
  */
-function commandLine(executable, args, dir, platform, wslCommand = 'wsl.exe') {
+function commandLine(executable, args, dir, platform, wslCommand = 'wsl.exe', wslScript = 'exec "$0" "$@"') {
   if (platform === 'win32') {
     const wsl = wslLocation(dir);
     if (wsl) {
       return {
         command: wslCommand,
-        args: ['-d', wsl.distro, '--cd', wsl.path, '-e', 'bash', '-lc', 'exec "$0" "$@"', executable, ...args],
+        args: ['-d', wsl.distro, '--cd', wsl.path, '-e', 'bash', '-lc', wslScript, executable, ...args],
         cwd: undefined,
         wsl: true,
       };
@@ -157,6 +158,121 @@ function wslExecutable(env) {
   return findInPath('wsl', { ...env, platform: 'win32' }) || path.win32.join(env.systemRoot || 'C:\\Windows', 'System32', 'wsl.exe');
 }
 
+// --- Docker ---------------------------------------------------------------
+
+// コンテナの中で、レポートのフォルダ（ワークスペースのフォルダ）を見せる場所
+const DOCKER_WORKDIR = '/work';
+
+// Docker のイメージの名前・タグ・ダイジェストに使える文字（オプションと取り違えないよう、- では始まらないこと）
+const dockerImagePattern = /^[a-zA-Z0-9][a-zA-Z0-9._\/:@-]*$/;
+
+/**
+ * validDockerImage は、設定 reportmd.docker.image がイメージの名前として使えるかどうか。
+ * @param {string} image
+ * @returns {boolean}
+ */
+function validDockerImage(image) {
+  return dockerImagePattern.test(image);
+}
+
+/**
+ * containerPath は、ホストのフォルダ dir を、root をコンテナの /work に見せたときのコンテナの中のパスにする。
+ * dir が root の中になければ null。
+ * @param {string} root コンテナに見せるフォルダ（ホストのパス）
+ * @param {string} dir 文書のフォルダ（ホストのパス）
+ * @param {string} platform process.platform
+ * @returns {string | null}
+ */
+function containerPath(root, dir, platform) {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const rel = p.relative(root, dir);
+  if (rel === '') return DOCKER_WORKDIR;
+  if (rel === '..' || rel.startsWith('..' + p.sep) || p.isAbsolute(rel)) return null;
+  return path.posix.join(DOCKER_WORKDIR, ...rel.split(p.sep));
+}
+
+/**
+ * mountOption は、ホストのフォルダ source をコンテナの target に見せる --mount の値を返す。
+ * 値は CSV として読まれるので、, と " を含むパスは " で囲む（-v は、: を含むパスを正しく扱えない）。
+ * @param {string} source
+ * @param {string} target
+ * @returns {string}
+ */
+function mountOption(source, target) {
+  const field = (text) => (/[,"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+  return ['type=bind', field(`source=${source}`), field(`target=${target}`)].join(',');
+}
+
+/**
+ * dockerRun は、Docker のイメージの中の reportmd を「reportmd args...」として実行するための、docker の引数を返す。
+ *   - root（ワークスペースのフォルダ。なければ文書のフォルダ）をコンテナの /work に見せ、文書のフォルダに当たる場所で実行する。
+ *     文書のフォルダだけでなくワークスペースのフォルダを見せるのは、../ で上のフォルダの図や文献を使えるようにするため
+ *   - -i：監視（watch --stdin）で、保存していない内容を標準入力から送るため
+ *   - --init：reportmd はコンテナの中で PID 1 になり、そのままでは止めるシグナルを受け取れないため
+ *   - --pull never：イメージがないときに、Docker Hub から同じ名前のイメージを取ってこないようにする
+ *   - --name：止めるときに docker kill で確実に止めるため（Windows では docker を止めても、コンテナが残ることがある）
+ *   - user：できた PDF を自分の持ち物にするための --user の値（"1000:1000"）。Windows では付けない
+ * Windows で WSL のフォルダを開いた場合は、root・dir を WSL の中のパスにしてから渡す（docker は WSL の中で動かす）。
+ * dir が root の中になければ null。
+ * @param {{image: string, name: string, root: string, dir: string, platform: string, user?: string}} options
+ * @param {string[]} args reportmd の引数
+ * @returns {string[] | null}
+ */
+function dockerRun({ image, name, root, dir, platform, user }, args) {
+  const workdir = containerPath(root, dir, platform);
+  if (workdir === null) return null;
+  const run = ['run', '--rm', '-i', '--init', '--pull', 'never', '--name', name, '--mount', mountOption(root, DOCKER_WORKDIR), '-w', workdir];
+  if (user) run.push('--user', user);
+  return [...run, image, ...args];
+}
+
+// WSL のフォルダの場合に bash -lc に渡すスクリプト。docker run の直後に、WSL の利用者の --user を加える
+// （$0 が docker、$1 が run。Windows の側からは、WSL の利用者の番号がわからないため）
+const DOCKER_WSL_SCRIPT = 'exec "$0" "$1" --user "$(id -u):$(id -g)" "${@:2}"';
+
+// macOS で、VS Code が PATH を引き継がずに起動されたときに探す docker の場所（Docker Desktop・Homebrew）
+const macDockerPlaces = (home) => [
+  '/usr/local/bin/docker',
+  '/opt/homebrew/bin/docker',
+  ...(home ? [path.posix.join(home, '.docker', 'bin', 'docker')] : []),
+  '/Applications/Docker.app/Contents/Resources/bin/docker',
+];
+
+/**
+ * resolveDocker は、ディレクトリ dir の文書に対して実行する docker を決める。見つからなければ null。
+ *   - Windows で WSL のフォルダを開いた場合: 「docker」を WSL に渡す（WSL の中のログインシェルが、WSL の PATH から探す）
+ *   - そのほか: PATH の絶対パスのフォルダから探す（findInPath。文書のフォルダにある docker は使わない）。
+ *     macOS で PATH に見つからなければ、Docker Desktop・Homebrew の場所を探す
+ * @param {string} dir
+ * @param {LookupEnv} env
+ * @returns {string | null}
+ */
+function resolveDocker(dir, env) {
+  if (env.platform === 'win32' && wslLocation(dir)) return 'docker';
+  const found = findInPath('docker', env);
+  if (found) return found;
+  if (env.platform === 'darwin') return macDockerPlaces(env.home).find((file) => env.isExecutable(file)) || null;
+  return null;
+}
+
+/**
+ * dockerFailure は、docker で実行した結果が、reportmd を動かせなかった（イメージがない・Docker が動いていない）ことを
+ * 表しているかどうか。表していれば 'no-image' か 'no-daemon'、そうでなければ null。
+ * docker run は、コンテナを動かせなかったとき終了コード 125 で終わる（reportmd 自身の終了コードは 0〜2）。
+ * Docker が動いていないときの終了コードは、版や OS によって 1 のこともある。
+ * @param {string} text docker の出力
+ * @param {number | null} exitCode
+ * @returns {'no-image' | 'no-daemon' | null}
+ */
+function dockerFailure(text, exitCode) {
+  if (exitCode === 0 || exitCode === null) return null;
+  if (/Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|docker daemon is not running|Is the docker daemon running/i.test(text)) {
+    return 'no-daemon';
+  }
+  if (exitCode === 125 && /No such image|Unable to find image|pull access denied/i.test(text)) return 'no-image';
+  return null;
+}
+
 /**
  * isNotFound は、実行の結果が「reportmd が見つからない」ことを表しているかどうか。
  * 直接実行した場合は spawn の ENOENT、WSL を通した場合はシェルの終了コード 127。
@@ -167,4 +283,18 @@ function isNotFound(result) {
   return result.errorCode === 'ENOENT' || (result.wsl && result.exitCode === 127);
 }
 
-module.exports = { wslLocation, commandLine, findInPath, resolveExecutable, wslExecutable, isNotFound };
+module.exports = {
+  wslLocation,
+  commandLine,
+  findInPath,
+  resolveExecutable,
+  wslExecutable,
+  isNotFound,
+  validDockerImage,
+  containerPath,
+  mountOption,
+  dockerRun,
+  resolveDocker,
+  dockerFailure,
+  DOCKER_WSL_SCRIPT,
+};

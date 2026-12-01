@@ -3,15 +3,28 @@
 //   - PDF の生成（build）と、変更のたびに生成し直す監視（watch）を、ボタンとコマンドから実行する
 //   - 生成した PDF を、VS Code の中のプレビュー（preview.js）に表示する
 // reportmd 本体（コマンド）を呼び出すだけで、文書の変換はすべて本体が行う。
+// 設定 reportmd.docker.enabled が有効なら、reportmd を Docker のイメージの中で実行する（docker run）。
 'use strict';
 
 const vscode = require('vscode');
 const cp = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseDiagnostics, referencesIn, findReferences, settingKeyIn, findSettingKey } = require('./lib/output');
-const { commandLine, resolveExecutable, wslExecutable, isNotFound } = require('./lib/command');
+const {
+  wslLocation,
+  commandLine,
+  resolveExecutable,
+  wslExecutable,
+  isNotFound,
+  validDockerImage,
+  dockerRun,
+  resolveDocker,
+  dockerFailure,
+  DOCKER_WSL_SCRIPT,
+} = require('./lib/command');
 const { Preview, VIEW_TYPE } = require('./preview');
 
 // check が使う設定ファイル（共通の設定と、PDF の設定。check は PDF の設定で調べる）
@@ -25,7 +38,7 @@ let watchItem; // ステータスバーの「監視」ボタン
 const checks = new Map(); // 文書のパス → 実行中の check
 const watches = new Map(); // 文書のパス → 実行中の watch（{ process, buffer }）
 const reported = new Map(); // 文書のパス → その文書の結果を表示したファイルの URI（次の結果で消す）
-let notFoundShown = false;
+const shownProblems = new Set(); // 通知した「reportmd を動かせない理由」（同じ通知を何度も出さない）
 
 function activate(context) {
   output = vscode.window.createOutputChannel('reportmd');
@@ -156,7 +169,9 @@ function liveDelay() {
 // --- reportmd の実行 ------------------------------------------------------
 
 // spawnReportmd は、文書のフォルダ dir で reportmd を実行する。
-// 実行できる reportmd が見つからなければ、起動せずに null を返す
+// 起動できれば { child, wsl, docker }（docker は Docker のイメージの中で実行したかどうか）を返す。
+// 起動しなかったときは { failure }（理由。showProblem で通知する）を返す。
+// 実行できる reportmd が見つからなければ、起動しない
 // （名前のまま起動すると、文書のフォルダにある reportmd を起動することがあるため。lib/command.js の findInPath）。
 function spawnReportmd(args, dir) {
   const env = {
@@ -167,11 +182,66 @@ function spawnReportmd(args, dir) {
     systemRoot: process.env.SystemRoot,
     isExecutable,
   };
-  const executable = resolveExecutable(config().get('path'), dir, env);
-  if (executable === null) return null;
   const wslCommand = process.platform === 'win32' ? wslExecutable(env) : undefined;
+  if (dockerEnabled()) return spawnInDocker(args, dir, env, wslCommand);
+  const executable = resolveExecutable(config().get('path'), dir, env);
+  if (executable === null) return { failure: 'no-reportmd' };
   const line = commandLine(executable, args, dir, process.platform, wslCommand);
-  return { child: cp.spawn(line.command, line.args, { cwd: line.cwd, windowsHide: true }), wsl: line.wsl };
+  return { child: cp.spawn(line.command, line.args, { cwd: line.cwd, windowsHide: true }), wsl: line.wsl, docker: false };
+}
+
+function dockerEnabled() {
+  return config().get('docker.enabled', false) === true;
+}
+
+function dockerImage() {
+  return String(config().get('docker.image', 'reportmd') || '').trim() || 'reportmd';
+}
+
+// spawnInDocker は、Docker のイメージ（設定 reportmd.docker.image）の中で reportmd を実行する（lib/command.js の dockerRun）。
+// ワークスペースのフォルダ（文書がワークスペースの外にあれば、文書のフォルダ）をコンテナに見せる。
+// 止めるとき（child.kill）は、docker を止めるだけでなく、docker kill でコンテナも止める。
+function spawnInDocker(args, dir, env, wslCommand) {
+  const image = dockerImage();
+  if (!validDockerImage(image)) return { failure: 'bad-image' };
+  const docker = resolveDocker(dir, env);
+  if (docker === null) return { failure: 'no-docker' };
+  const name = `reportmd-vscode-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+
+  // Windows で WSL のフォルダを開いた場合は、WSL の中の docker を使い、WSL の中のパスを渡す
+  const wsl = process.platform === 'win32' ? wslLocation(dir) : null;
+  let root = workspaceRoot(dir);
+  let dockerArgs;
+  if (wsl) {
+    const rootWsl = wslLocation(root);
+    const base = rootWsl && rootWsl.distro.toLowerCase() === wsl.distro.toLowerCase() ? rootWsl.path : wsl.path;
+    dockerArgs = dockerRun({ image, name, root: base, dir: wsl.path, platform: 'linux' }, args);
+  } else {
+    const user = typeof process.getuid === 'function' ? `${process.getuid()}:${process.getgid()}` : undefined;
+    dockerArgs = dockerRun({ image, name, root, dir, platform: process.platform, user }, args);
+    if (dockerArgs === null) {
+      root = dir;
+      dockerArgs = dockerRun({ image, name, root, dir, platform: process.platform, user }, args);
+    }
+  }
+  const script = wsl ? DOCKER_WSL_SCRIPT : undefined;
+  const line = commandLine(docker, dockerArgs, dir, process.platform, wslCommand, script);
+  const child = cp.spawn(line.command, line.args, { cwd: line.cwd, windowsHide: true });
+  const kill = child.kill.bind(child);
+  child.kill = (signal) => {
+    const result = kill(signal);
+    const stop = commandLine(docker, ['kill', name], dir, process.platform, wslCommand);
+    const stopper = cp.spawn(stop.command, stop.args, { cwd: stop.cwd, windowsHide: true, stdio: 'ignore' });
+    stopper.on('error', () => {});
+    return result;
+  };
+  return { child, wsl: line.wsl, docker: true };
+}
+
+// workspaceRoot は、フォルダ dir を含むワークスペースのフォルダのパス（なければ dir）。
+function workspaceRoot(dir) {
+  const folder = vscode.workspace.getWorkspaceFolder && vscode.workspace.getWorkspaceFolder(vscode.Uri.file(dir));
+  return folder && folder.uri.scheme === 'file' ? folder.uri.fsPath : dir;
 }
 
 // isExecutable は、file があって、実行できるファイルかどうか（Windows では、ファイルがあるかどうか）。
@@ -189,12 +259,12 @@ function isExecutable(file) {
 function run(args, dir, onStart) {
   return new Promise((resolve) => {
     const spawned = spawnReportmd(args, dir);
-    if (!spawned) {
-      showNotFound();
-      resolve({ text: '', exitCode: null, errorCode: 'ENOENT', wsl: false, killed: false });
+    if (spawned.failure) {
+      showProblem(spawned.failure);
+      resolve({ text: '', exitCode: null, wsl: false, docker: false, killed: false, failure: spawned.failure });
       return;
     }
-    const { child, wsl } = spawned;
+    const { child, wsl, docker } = spawned;
     if (onStart) onStart(child);
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
@@ -207,24 +277,50 @@ function run(args, dir, onStart) {
         exitCode: code,
         errorCode: failed && failed.code,
         wsl,
+        docker,
         killed: signal !== null,
       };
-      if (isNotFound(result)) showNotFound();
+      result.failure = result.killed ? null : failureOf(result);
+      if (result.failure) showProblem(result.failure);
+      else if (docker && code !== null) clearDockerProblems();
       resolve(result);
     });
   });
 }
 
-function showNotFound() {
-  if (notFoundShown) return;
-  notFoundShown = true;
+// failureOf は、実行の結果から、reportmd を動かせなかった理由を返す（動かせたなら null）。
+//   'no-reportmd'：reportmd が見つからない　'no-docker'：docker が見つからない
+//   'no-image'：Docker のイメージがない　'no-daemon'：Docker が動いていない
+function failureOf({ errorCode, exitCode, wsl, docker, text }) {
+  if (isNotFound({ errorCode, exitCode, wsl })) return docker ? 'no-docker' : 'no-reportmd';
+  return docker ? dockerFailure(text || '', exitCode) : null;
+}
+
+// showProblem は、reportmd を動かせない理由を通知する（同じ理由は1回だけ）。
+function showProblem(failure) {
+  if (shownProblems.has(failure)) return;
+  shownProblems.add(failure);
+  const image = dockerImage();
+  const messages = {
+    'no-reportmd': ['reportmd コマンドが見つかりません。reportmd をインストール（make install）するか、設定 reportmd.path に reportmd のパスを書いてください。Docker で使う場合は、設定 reportmd.docker.enabled をオンにしてください。', 'reportmd.path'],
+    'no-docker': ['docker コマンドが見つかりません。Docker をインストールするか、設定 reportmd.docker.enabled をオフにしてください。', 'reportmd.docker'],
+    'bad-image': [`設定 reportmd.docker.image（${image}）は、Docker のイメージの名前として使えません。`, 'reportmd.docker.image'],
+    'no-image': [`Docker のイメージ ${image} がありません。reportmd のリポジトリのフォルダで docker build -t ${image} . を実行して、イメージを作ってください。`, 'reportmd.docker.image'],
+    'no-daemon': ['Docker が動いていません。Docker（Docker Desktop）を起動してください。', null],
+  };
+  const [text, setting] = messages[failure];
   const open = '設定を開く';
+  const actions = setting ? [open] : [];
   vscode.window
-    .showErrorMessage(
-      'reportmd コマンドが見つかりません。reportmd をインストール（make install）するか、設定 reportmd.path に reportmd のパスを書いてください。',
-      open,
-    )
-    .then((choice) => choice === open && vscode.commands.executeCommand('workbench.action.openSettings', 'reportmd.path'));
+    .showErrorMessage(text, ...actions)
+    .then((choice) => choice === open && vscode.commands.executeCommand('workbench.action.openSettings', setting));
+}
+
+// clearDockerProblems は、Docker で実行できたので、イメージがない・Docker が動いていないの通知を、また出せるようにする
+// （あとで Docker を止めたときなどに、もう一度知らせる）。
+function clearDockerProblems() {
+  shownProblems.delete('no-image');
+  shownProblems.delete('no-daemon');
 }
 
 // log は、出力パネルに、実行したコマンドと結果を書く。
@@ -319,7 +415,7 @@ async function check(doc, manual = false) {
     checks.set(file, child);
   });
   if (checks.get(file) === me) checks.delete(file);
-  if (result.killed || isNotFound(result)) return;
+  if (result.killed || result.failure) return;
   const errors = report(file, result.text);
   if (manual) {
     log(`reportmd check ${path.basename(file)}`, result.text);
@@ -335,7 +431,9 @@ async function build(doc) {
   const file = doc.uri.fsPath;
   if (doc.isDirty) await doc.save();
   const args = ['build', path.basename(file)];
-  if (openMode() === 'external') args.push('--open');
+  // Docker の中の reportmd は、ホストの PDF ビューアを開けないので、拡張機能が開く
+  const openHere = openMode() === 'external' && dockerEnabled();
+  if (openMode() === 'external' && !openHere) args.push('--open');
   const pdf = pdfPath(file);
 
   buildItem.text = '$(sync~spin) PDF を生成中';
@@ -345,12 +443,13 @@ async function build(doc) {
     () => run(args, path.dirname(file)),
   );
   updateStatusBar();
-  if (isNotFound(result)) return;
+  if (result.failure) return;
   log(`reportmd ${args.join(' ')}`, result.text);
   const errors = report(file, result.text);
   if (result.exitCode === 0) {
     vscode.window.setStatusBarMessage(`$(check) ${path.basename(pdf)} を出力しました`, 5000);
     if (openMode() === 'preview') Preview.show(pdf);
+    if (openHere) openExternally(pdf);
   } else {
     Preview.setStatus(pdf, 'error', 'PDF を生成できませんでした（「問題」パネルを確認してください）');
     const show = '出力を表示';
@@ -368,6 +467,14 @@ function openMode() {
 
 function pdfPath(file) {
   return path.join(path.dirname(file), path.basename(file, path.extname(file)) + '.pdf');
+}
+
+// openExternally は、PDF を OS の既定のアプリ（PDF ビューア）で開く（Docker で実行したとき。reportmd の --open の代わり）。
+function openExternally(pdf) {
+  vscode.env.openExternal(vscode.Uri.file(pdf)).then(
+    (opened) => opened || log(`${path.basename(pdf)} を開けませんでした`, ''),
+    (err) => log(`${path.basename(pdf)} を開けませんでした`, String(err && err.message ? err.message : err)),
+  );
 }
 
 // --- preview --------------------------------------------------------------
@@ -415,18 +522,20 @@ async function startWatch(doc, { fromPreview = false, live = config().get('liveU
     if (cancelled() || watches.has(file)) return;
   }
   const args = ['watch', path.basename(file)];
-  if (!fromPreview && openMode() === 'external') args.push('--open');
+  // Docker の中の reportmd は、ホストの PDF ビューアを開けないので、最初に生成できたときに拡張機能が開く
+  const openHere = !fromPreview && openMode() === 'external' && dockerEnabled();
+  if (!fromPreview && openMode() === 'external' && !openHere) args.push('--open');
   if (live) args.push('--stdin');
   const pdf = pdfPath(file);
 
   const spawned = spawnReportmd(args, path.dirname(file));
-  if (!spawned) {
-    showNotFound();
-    Preview.setStatus(pdf, 'error', 'reportmd コマンドが見つかりません');
+  if (spawned.failure) {
+    showProblem(spawned.failure);
+    Preview.setStatus(pdf, 'error', spawned.failure === 'no-reportmd' ? 'reportmd コマンドが見つかりません' : 'reportmd を Docker で実行できません');
     return;
   }
-  const { child, wsl } = spawned;
-  const watch = { process: child, buffer: '', opened: fromPreview, wsl, live, fromPreview, timer: null };
+  const { child, wsl, docker } = spawned;
+  const watch = { process: child, buffer: '', opened: fromPreview, openHere, wsl, docker, live, fromPreview, timer: null };
   watches.set(file, watch);
   child.stdin.on('error', () => {}); // 終了したあとに書き込んでも、エラーにしない
   // 最初の生成は、送った内容（保存されていれば、ファイルの内容）で行う
@@ -450,6 +559,11 @@ async function startWatch(doc, { fromPreview = false, live = config().get('liveU
     }
     const errors = report(file, watch.buffer);
     if (/を出力しました/.test(text)) {
+      if (watch.docker) clearDockerProblems();
+      if (watch.openHere) {
+        watch.openHere = false;
+        openExternally(pdf);
+      }
       if (openMode() === 'preview' && !watch.opened) {
         watch.opened = true;
         Preview.show(pdf);
@@ -465,13 +579,17 @@ async function startWatch(doc, { fromPreview = false, live = config().get('liveU
   child.stdout.on('data', onData);
   child.stderr.on('data', onData);
   child.on('error', (err) => {
-    if (err.code === 'ENOENT') showNotFound();
+    if (err.code === 'ENOENT') showProblem(docker ? 'no-docker' : 'no-reportmd');
   });
   child.on('close', (code) => {
     if (watches.get(file) !== watch) return;
     watches.delete(file);
     clearTimeout(watch.timer);
-    if (isNotFound({ exitCode: code, wsl })) showNotFound();
+    const failure = failureOf({ exitCode: code, wsl, docker, text: watch.buffer });
+    if (failure) {
+      showProblem(failure);
+      Preview.setStatus(pdf, 'error', failure === 'no-reportmd' ? 'reportmd コマンドが見つかりません' : 'reportmd を Docker で実行できません');
+    }
     // --stdin を知らない古い reportmd なら、保存したときだけ生成し直す監視で始め直す
     if (live && /不明なオプションです: --stdin/.test(watch.buffer)) {
       vscode.window.showWarningMessage(
