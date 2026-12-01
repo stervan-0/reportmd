@@ -28,7 +28,7 @@ const usage = `使い方:
   reportmd check INPUT.reportmd [-c setting.json]
   reportmd init [DIR] [--force]
   reportmd fonts [--all]
-  reportmd doctor [-c setting.json]
+  reportmd doctor [-c setting.json] [--fix [-y]]
   reportmd --version
   reportmd --help
 
@@ -39,6 +39,7 @@ const usage = `使い方:
   init     新しいレポートの雛形（report.reportmd と setting.json）を作る
   fonts    設定に書けるフォント名の一覧を表示する（既定は日本語フォントのみ）
   doctor   Pandoc・XeLaTeX・フォントなど、必要なものが揃っているか調べる
+           （--fix で、足りないものを OS のパッケージマネージャで入れる）
 
 INPUT.reportmd を省略すると、カレントディレクトリにある .reportmd（1つだけの場合）を使う。
 0.1.0 の拡張子 .rmd も、.reportmd と同じように使える。
@@ -52,6 +53,8 @@ INPUT.reportmd を省略すると、カレントディレクトリにある .rep
       --keep-temp     一時ファイルを残す（デバッグ用）
       --open          生成したファイルを既定のアプリ（PDF ビューアなど）で開く
   -w, --watch         生成したあと、変更を監視して生成し直す
+      --fix           doctor で、足りないものを入れる（実行する前に確認する）
+  -y, --yes           doctor --fix で、確認せずに実行する
       --stdin         文書の内容を、ファイルの代わりに標準入力から読む（エディタの保存前の内容に使う。
                       build・check は標準入力の全体、watch は「バイト数の行＋内容」のメッセージを続けて受け取る）
   -v, --version       バージョンを表示
@@ -69,6 +72,8 @@ type CLI struct {
 	watchStop <-chan struct{}
 	// opener は、生成したファイルを開く処理（nil なら既定のアプリで開く）。テストで差し替える。
 	opener func(string) error
+	// runCommand は、doctor --fix がインストールのコマンドを実行する処理（nil なら実際に実行する）。テストで差し替える。
+	runCommand func(argv []string) error
 }
 
 // Main は os.Args を受けて終了コードを返す。
@@ -129,6 +134,8 @@ type options struct {
 	watch          bool
 	force          bool
 	all            bool
+	fix            bool
+	yes            bool
 	help           bool
 	args           []string
 }
@@ -140,7 +147,7 @@ func parseOptions(args []string, allowed ...string) (*options, error) {
 	for _, name := range allowed {
 		ok[name] = true
 	}
-	short := map[string]string{"o": "output", "c": "config", "w": "watch", "h": "help", "f": "force"}
+	short := map[string]string{"o": "output", "c": "config", "w": "watch", "h": "help", "f": "force", "y": "yes"}
 
 	opts := &options{}
 	for i := 0; i < len(args); i++ {
@@ -204,6 +211,10 @@ func parseOptions(args []string, allowed ...string) (*options, error) {
 				opts.force = true
 			case "all":
 				opts.all = true
+			case "fix":
+				opts.fix = true
+			case "yes":
+				opts.yes = true
 			case "help":
 				opts.help = true
 			}

@@ -296,8 +296,9 @@ var latexPackages = []string{"xeCJK.sty", "geometry.sty", "indentfirst.sty", "ta
 	"xcolor.sty", "fvextra.sty", "framed.sty"}
 
 // doctor は、PDF の生成に必要なものが揃っているかを調べて表示する。
+// --fix なら、足りないものを OS のパッケージマネージャで入れる（実行する前に確認する。--yes で確認しない）。
 func (c *CLI) doctor(args []string) int {
-	opts, err := parseOptions(args, "config")
+	opts, err := parseOptions(args, "config", "fix", "yes")
 	if err != nil {
 		return c.fail("error: " + err.Error())
 	}
@@ -305,7 +306,47 @@ func (c *CLI) doctor(args []string) int {
 		fmt.Fprint(c.Stdout, usage)
 		return 0
 	}
+	if opts.yes && !opts.fix {
+		return c.fail("error: --yes は --fix と一緒に使ってください")
+	}
 
+	fmt.Fprintf(c.Stdout, "reportmd %s\n\n", Version)
+	missing, ok := c.diagnose(opts.config)
+	fmt.Fprintln(c.Stdout)
+	if ok {
+		fmt.Fprintln(c.Stdout, "PDF を生成する準備ができています")
+		return 0
+	}
+	plan := planInstall(detectPlatform(), missing)
+	if !opts.fix {
+		fmt.Fprintln(c.Stdout, "足りないものがあります。上の NG の項目を確認してください")
+		if len(plan.steps) > 0 {
+			fmt.Fprintln(c.Stdout, "reportmd doctor --fix で、足りないものをまとめて入れられます")
+		} else if len(plan.manual) > 0 {
+			fmt.Fprintln(c.Stdout, "入れ方は reportmd doctor --fix で表示できます")
+		}
+		return 1
+	}
+	if code := c.fix(plan, opts.yes); code != 0 {
+		return code
+	}
+
+	// 入れたあとで、もう一度調べる
+	addTeXToPath()
+	fmt.Fprint(c.Stdout, "\nもう一度調べます\n\n")
+	if _, ok := c.diagnose(opts.config); !ok {
+		fmt.Fprintln(c.Stdout)
+		fmt.Fprintln(c.Stdout, "まだ足りないものがあります。上の NG の項目を確認してください（端末を開き直すと見つかることがあります）")
+		return 1
+	}
+	fmt.Fprintln(c.Stdout)
+	fmt.Fprintln(c.Stdout, "PDF を生成する準備ができました")
+	return 0
+}
+
+// diagnose は、必要なものを1つずつ調べて表示し、足りないものと、すべて揃っているかを返す。
+func (c *CLI) diagnose(configPath string) (missingItems, bool) {
+	var missing missingItems
 	ok := true
 	report := func(good bool, label, detail string) {
 		mark := "OK"
@@ -320,7 +361,6 @@ func (c *CLI) doctor(args []string) int {
 		fmt.Fprintln(c.Stdout)
 	}
 
-	fmt.Fprintf(c.Stdout, "reportmd %s\n\n", Version)
 	for _, tool := range []struct{ command, label, hint string }{
 		{"pandoc", "Pandoc", "https://pandoc.org/installing.html からインストールしてください"},
 		{"xelatex", "XeLaTeX", "TeX Live（texlive-xetex・texlive-lang-japanese）をインストールしてください"},
@@ -328,6 +368,7 @@ func (c *CLI) doctor(args []string) int {
 	} {
 		if _, err := exec.LookPath(tool.command); err != nil {
 			report(false, tool.label, tool.hint)
+			missing.tools = append(missing.tools, tool.command)
 			continue
 		}
 		report(true, tool.label, toolVersion(tool.command))
@@ -340,12 +381,13 @@ func (c *CLI) doctor(args []string) int {
 			hint := ""
 			if !found {
 				hint = "TeX Live のパッケージが足りません（tlmgr install " + strings.TrimSuffix(pkg, ".sty") + " など）"
+				missing.packages = append(missing.packages, pkg)
 			}
 			report(found, "LaTeX パッケージ "+pkg, hint)
 		}
 	}
 
-	cfg, err := config.Load(opts.config, "", build.PDF.SettingName())
+	cfg, err := config.Load(configPath, "", build.PDF.SettingName())
 	if err != nil {
 		var e *config.Error
 		if errors.As(err, &e) {
@@ -353,24 +395,26 @@ func (c *CLI) doctor(args []string) int {
 		} else {
 			report(false, "設定ファイル", err.Error())
 		}
+		missing.config = true
 	} else if families, found := build.InstalledFonts(); found {
 		for _, item := range build.FontSettings(cfg) {
 			good := families[strings.ToLower(item[1])]
 			hint := ""
 			if !good {
 				hint = "見つかりません。`reportmd fonts` で使えるフォント名を確認してください"
+				missing.addFont(item[1])
 			}
 			report(good, fmt.Sprintf("フォント %s（%s）", item[1], item[0]), hint)
 		}
+	} else {
+		// fontconfig がなくてフォントを調べられないときは、設定のフォントも入れる候補にする
+		// （既に入っていれば、パッケージマネージャは何もしない）
+		missing.fontsUnchecked = true
+		for _, item := range build.FontSettings(cfg) {
+			missing.addFont(item[1])
+		}
 	}
-
-	fmt.Fprintln(c.Stdout)
-	if !ok {
-		fmt.Fprintln(c.Stdout, "足りないものがあります。上の NG の項目を確認してください")
-		return 1
-	}
-	fmt.Fprintln(c.Stdout, "PDF を生成する準備ができています")
-	return 0
+	return missing, ok
 }
 
 // toolVersion は、コマンドの --version の1行目を返す。

@@ -11,7 +11,23 @@ Go で書いた1つの実行ファイルで動きます（Ruby などの実行�
 - 既定のフォント：IPAex明朝・IPAexゴシック・Noto Sans Mono CJK JP（設定で変更できます）
 - ビルドする場合のみ：Go 1.22 以上
 
-揃っているかどうかは `reportmd doctor` で確認できます。
+揃っているかどうかは `reportmd doctor` で確認できます。足りないものは `reportmd doctor --fix` で入れられます。
+
+```bash
+reportmd doctor          # 揃っているか調べる
+reportmd doctor --fix    # 足りないものを入れる（実行するコマンドを表示し、確認してから実行する）
+```
+
+`--fix` は、足りないものだけを OS のパッケージマネージャで入れます。
+
+| OS | 使うもの |
+| --- | --- |
+| Debian・Ubuntu（WSL を含む） | `sudo apt-get install`（Pandoc・TeX Live・fontconfig・IPAex フォント・Noto CJK フォント）。パスワードを聞かれます |
+| macOS | Homebrew（`brew install pandoc fontconfig`、`brew install --cask mactex-no-gui font-ipaexfont font-noto-sans-cjk`）。Homebrew がなければ、先に https://brew.sh/ から入れます |
+| apt 以外で入れた TeX Live（MacTeX・公式のインストーラ） | 足りない LaTeX パッケージを `tlmgr install` で入れます |
+| Windows・そのほかの Linux | 入れ方を表示するだけです（Windows では、WSL の中で使うか、下の Docker を使うのが簡単です） |
+
+確認なしで実行するときは `reportmd doctor --fix --yes` とします。TeX Live は大きいので、ダウンロードとインストールに数分〜数十分かかります（Ubuntu では約 650MB をダウンロードし、約 1.6GB を使います）。`setting.json` で既定以外のフォント（游明朝など）を指定しているときは、そのフォントは自分で入れてください。
 
 ## ダウンロード
 
@@ -65,12 +81,12 @@ if (";$path;" -notlike "*;$dir;*") {
 ## インストール（ソースから）
 
 ```bash
-make install            # ~/.local/bin/reportmd に入れる（PREFIX=/usr/local で変更）
+make install            # ~/.local/bin/reportmd に入れ、必要なものが揃っているか調べる（PREFIX=/usr/local で変更）
 make uninstall          # 取り除く（監視で使うキャッシュ ~/.cache/reportmd も消す。install で PREFIX を指定した場合は、同じ PREFIX を指定）
 make dist               # Linux・macOS・Windows 向けの実行ファイルを dist/ に作る
 ```
 
-`make install` は Linux・macOS（WSL を含む）向けです。Windows の PowerShell では動きません。Windows では、上の「ダウンロード」の実行ファイルを使うか、WSL の中で `make install` するか、次の Docker を使ってください。
+`make install` は、入れたあとで `reportmd doctor` を実行します。足りないものがあれば、`reportmd doctor --fix` で入れてください。`make install` は Linux・macOS（WSL を含む）向けです。Windows の PowerShell では動きません。Windows では、上の「ダウンロード」の実行ファイルを使うか、WSL の中で `make install` するか、次の Docker を使ってください。
 
 ## Docker で使う
 
@@ -187,7 +203,7 @@ reportmd build report.reportmd -o report.tex   # LaTeX のソース（.html .doc
 | `check` | PDF を作らずに、構文・設定・参照（`@名前`）の誤りを調べる |
 | `init` | 新しいレポートの雛形を作る（`--force` で上書き） |
 | `fonts` | 設定に書ける日本語フォントの名前を表示する（`--all` ですべて） |
-| `doctor` | Pandoc・XeLaTeX・LaTeX パッケージ・フォントが揃っているか調べる |
+| `doctor` | Pandoc・XeLaTeX・LaTeX パッケージ・フォントが揃っているか調べる（`--fix` で足りないものを入れる） |
 
 | オプション | 説明 |
 | --- | --- |

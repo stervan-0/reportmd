@@ -244,6 +244,7 @@ reportmd build report.reportmd -c setting.json
 | `reportmd init [DIR]` | 新しいレポートの雛形（`report.reportmd`、すべての項目を書いた `setting.json`、文献の例を1つ書いた `references.bib`（5.7）、`images/`）を作る。既にあるファイルは上書きしない（`--force` で上書きする） |
 | `reportmd fonts` | 設定に書けるフォント名（`fc-list` で調べた日本語フォント）を表示する。`--all` ですべてのフォント |
 | `reportmd doctor` | Pandoc・XeLaTeX・fontconfig・必要な LaTeX パッケージ・設定のフォントが揃っているかを調べる。足りないものがあれば終了コード 1 |
+| `reportmd doctor --fix` | `doctor` で足りなかったものを入れる。実行するコマンドを表示し、`[y/N]` で確認してから実行する（`-y`, `--yes` で確認しない。標準入力が端末でなく `--yes` もなければ、表示だけして終了コード 1）。Debian・Ubuntu は `apt-get`（root でなければ `sudo` を付ける）、macOS は Homebrew（XeLaTeX は `mactex-no-gui`、フォントは cask）、apt 以外の TeX Live（xelatex と同じフォルダに `tlmgr` があるもの）に足りない LaTeX パッケージは `tlmgr install`。それ以外の OS、既定以外のフォント、設定ファイルの誤りは、入れ方を表示するだけ。実行したあとでもう一度調べ、まだ足りなければ終了コード 1 |
 
 `check` と `doctor` は `-c` で設定ファイルを指定できる。
 

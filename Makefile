@@ -27,6 +27,9 @@ install: build
 		   echo "  source ~/.profile     （またはターミナルを開き直す）"; \
 		   echo "  echo 'export PATH=\"$(PREFIX)/bin:\$$PATH\"' >> ~/.bashrc && source ~/.bashrc" ;; \
 	esac
+	@# PDF の生成に必要なもの（Pandoc・XeLaTeX・フォント）が揃っているか調べる。足りなくてもインストールは成功にする
+	@echo ""
+	@$(PREFIX)/bin/reportmd doctor || true
 
 # install で入れたものを取り除く（実行ファイルと、監視で使うキャッシュ ~/.cache/reportmd）。
 # install と同じ PREFIX を指定する
