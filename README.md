@@ -22,7 +22,7 @@ Go で書いた1つの実行ファイルで動きます（Ruby などの実行�
 | `reportmd-<版>-linux-amd64` / `-linux-arm64` | Linux・WSL |
 | `reportmd-<版>-darwin-arm64` / `-darwin-amd64` | macOS（Apple シリコン / Intel） |
 | `reportmd-<版>-windows-amd64.exe` | Windows |
-| `reportmd-<拡張機能の版>.vsix` | VS Code 拡張機能（版は reportmd とは別に付けています。例：`reportmd-0.10.5.vsix`） |
+| `reportmd-<拡張機能の版>.vsix` | VS Code 拡張機能（版は reportmd とは別に付けています。例：`reportmd-0.10.6.vsix`） |
 | `SHA256SUMS` | 各ファイルのチェックサム |
 
 ダウンロードした実行ファイルは、チェックサムを確かめてから、`reportmd`（Windows では `reportmd.exe`）に名前を変えて、PATH の通ったフォルダに置きます。次の例では、ダウンロードした版（`v=` の値）と、自分の OS・CPU に合うファイル名（`f=` の値）を書き換えてください。版の入ったファイル名をそのまま書くので、ダウンロードのフォルダに前の版が残っていても、取り違えません。
@@ -30,7 +30,7 @@ Go で書いた1つの実行ファイルで動きます（Ruby などの実行�
 Linux・macOS（WSL を含む）では、端末で次を実行します。`SHA256SUMS` も同じフォルダにダウンロードしておきます。
 
 ```bash
-v=0.22.6
+v=0.23.0
 f=reportmd-$v-linux-amd64          # macOS（Apple シリコン）は reportmd-$v-darwin-arm64
 grep " $f\$" SHA256SUMS | shasum -a 256 -c \
   && mkdir -p ~/.local/bin \
@@ -49,7 +49,7 @@ macOS では、ダウンロードしたファイルに付く隔離の印のた�
 Windows では、PowerShell で次を実行します。チェックサムを確かめて、`%LOCALAPPDATA%\Programs\reportmd\reportmd.exe` に置き、そのフォルダを自分の PATH に加えます。PATH の変更は、開き直した PowerShell や VS Code から有効になります。
 
 ```powershell
-$v = '0.22.6'
+$v = '0.23.0'
 $f = "reportmd-$v-windows-amd64.exe"
 $want = ((Select-String -Path SHA256SUMS -SimpleMatch " $f").Line -split ' ')[0]
 if ((Get-FileHash $f).Hash -ne $want) { throw "チェックサムが一致しません: $f" }
@@ -206,7 +206,7 @@ reportmd build report.reportmd -o report.tex   # LaTeX のソース（.html .doc
 [vscode/](vscode/README.md) に、VS Code の拡張機能があります。独自記法の色分け、保存するたびの誤りの表示（波線）、VS Code の中での PDF のプレビュー（保存しなくても、入力するたびに更新）、ボタンからの PDF の生成・監視、`setting.json` の補完と検査ができます。
 
 ```bash
-make vscode          # vscode/reportmd-0.10.5.vsix を作る（Node.js が必要）
+make vscode          # vscode/reportmd-0.10.6.vsix を作る（Node.js が必要）
 make vscode-docker   # 同じものを Node.js のイメージの中で作る（Node.js の代わりに Docker が必要）
 ```
 
@@ -448,8 +448,8 @@ make test      # go vet と go test
 リリースは、Version を上げたコミットに `v` で始まるタグを付けて push すると、GitHub Actions（`.github/workflows/release.yml`）が全 OS 向けの実行ファイル・`.vsix`・`SHA256SUMS` を作って Releases に置きます。タグと `internal/cli/cli.go` の Version が違うと止まります。版に `-` が入るタグ（`v0.23.0-rc.1` など）は、試験版（pre-release）として置かれ、Latest にはなりません。
 
 ```bash
-git tag v0.22.6
-git push origin v0.22.6
+git tag v0.23.0
+git push origin v0.23.0
 ```
 
 PDF の生成が必要なテストは、Pandoc・XeLaTeX・既定のフォントが揃っていない環境では飛ばされます。`internal/build/testdata` には Ruby 版が生成したプリアンブルがあり、Go 版の出力が一致することを確かめています。

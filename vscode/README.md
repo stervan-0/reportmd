@@ -26,7 +26,7 @@ reportmd（Markdown で大学のレポートを書いて PDF にするツール�
 ## インストール
 
 ```bash
-make vscode         # リポジトリの最上位で実行する。vscode/reportmd-0.10.5.vsix ができる（Node.js が必要）
+make vscode         # リポジトリの最上位で実行する。vscode/reportmd-0.10.6.vsix ができる（Node.js が必要）
 ```
 
 `make vscode` は、`.vsix` を作る vsce を含む依存パッケージをロックファイルのとおりに取り込み（依存パッケージのインストールスクリプトは動かしません）、pdf.js をコピーしてから `npm run package` を実行します。GitHub の [Releases](https://github.com/stervan-0/reportmd/releases) に、できあがった `.vsix` も置いています。
