@@ -22,6 +22,7 @@ esac
 case "$FAKE_DOCKER" in
   no-image) echo "docker: Error response from daemon: No such image: reportmd:latest" >&2; exit 125 ;;
   slow-check) trap 'exit 143' TERM; while :; do sleep 0.1; done ;;
+  docker-error) echo "docker: invalid reference format: repository name must be lowercase." >&2; exit 125 ;;
   no-daemon) echo "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running" >&2; exit 1 ;;
 esac
 source= work=
@@ -178,6 +179,25 @@ test('Docker で実行する', { skip }, async (t) => {
     process.env.FAKE_DOCKER = 'no-daemon';
     await mock.events.save.fire(new mock.TextDocument(file));
     assert.strictEqual(errors().length, 3);
+
+    // そのほかの docker run の失敗は、出力パネルに docker のエラーを書いて知らせる
+    process.env.FAKE_DOCKER = 'docker-error';
+    await mock.events.save.fire(new mock.TextDocument(file));
+    assert.strictEqual(errors()[3], 'Docker で reportmd を実行できませんでした（docker のエラーは「出力」パネルにあります）。');
+    assert.match(mock.record.output.join(''), /invalid reference format/);
+    delete process.env.FAKE_DOCKER;
+  });
+
+  await t.test('監視で docker run が失敗したら、プレビューにエラーを表示する', async () => {
+    process.env.FAKE_DOCKER = 'docker-error';
+    const file = write('e.reportmd', '本文\n');
+    await open(file);
+    await mock.commands.get('reportmd.preview')();
+    const panel = mock.record.panels.find((p) => p.title === 'プレビュー: e.pdf');
+    await panel.receive({ type: 'ready' });
+    await waitFor(() => !extension._test.watches.has(file), '監視の終了');
+    await waitFor(() => panel.messages.some((m) => m.type === 'status' && m.kind === 'error'), 'エラーの表示');
+    panel.dispose();
     delete process.env.FAKE_DOCKER;
   });
 

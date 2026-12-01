@@ -231,4 +231,15 @@ test('Docker で reportmd を動かせなかったこと', () => {
   assert.strictEqual(dockerFailure('a.reportmd:3: error: No such image: fig.png', 1), null);
   assert.strictEqual(dockerFailure('a.pdf を出力しました', 0), null);
   assert.strictEqual(dockerFailure('', null), null);
+  // 権限がない（Linux で docker グループに入っていない）
+  assert.strictEqual(dockerFailure('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock', 1), 'no-permission');
+  assert.strictEqual(dockerFailure('docker: permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock', 126), 'no-permission');
+  // そのほかの docker run の失敗（終了コード 125）
+  assert.strictEqual(dockerFailure('docker: invalid reference format: repository name must be lowercase.', 125), 'docker-error');
+  assert.strictEqual(dockerFailure('unknown flag: --pull', 125), 'docker-error');
+  // WSL の中に docker がない
+  assert.strictEqual(dockerFailure('bash: line 1: exec: docker: not found', 127), 'no-docker');
+  assert.strictEqual(dockerFailure("The command 'docker' could not be found in this WSL 2 distro.\nWe recommend to activate the WSL integration in Docker Desktop settings.", 1), 'no-docker');
+  // コンテナの中のコマンドの 127 は、docker が見つからないこととは違う
+  assert.strictEqual(dockerFailure('exec: "reportmd": executable file not found in $PATH', 127), null);
 });
