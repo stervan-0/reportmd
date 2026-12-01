@@ -74,6 +74,15 @@ func pdfReady(t *testing.T) {
 	}
 }
 
+// withoutPandocNote は、Pandoc がない環境で check が出す注意（参照を調べていない）を取り除く。
+// Pandoc があれば、そのまま返す（注意が出たら、テストで見つけられるように）。
+func withoutPandocNote(errOut string) string {
+	if _, err := exec.LookPath("pandoc"); err == nil {
+		return errOut
+	}
+	return strings.Replace(errOut, "（Pandoc が見つからないため、図表・数式の参照は調べていません）\n", "", 1)
+}
+
 func pandocReady(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("pandoc"); err != nil {
@@ -367,7 +376,7 @@ func TestCheck(t *testing.T) {
 	dir := t.TempDir()
 	good := writeFile(t, dir, "good.rmd", "#1 はじめに\n\n本文\n")
 	code, out, errOut := runCLI("check", good)
-	if code != 0 || !strings.Contains(out, "問題は見つかりませんでした") || errOut != "" {
+	if code != 0 || !strings.Contains(out, "問題は見つかりませんでした") || withoutPandocNote(errOut) != "" {
 		t.Errorf("問題のない文書: %d %s %s", code, out, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "good.pdf")); err == nil {
@@ -545,7 +554,7 @@ func TestInit(t *testing.T) {
 
 	// 雛形は、そのまま警告なしで通る
 	code, _, errOut = runCLI("check", filepath.Join(dir, "report.reportmd"))
-	if code != 0 || errOut != "" {
+	if code != 0 || withoutPandocNote(errOut) != "" {
 		t.Errorf("雛形は警告なしで通る: %s", errOut)
 	}
 }
