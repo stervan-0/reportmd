@@ -68,15 +68,20 @@ local function warn(message, line)
   io.stderr:write(location .. ': warning: ' .. message .. '\n')
 end
 
+-- 16進数の文字列を、元のバイト列に戻す
+local function from_hex(hex)
+  return (hex:gsub('%x%x', function(byte)
+    return string.char(tonumber(byte, 16))
+  end))
+end
+
 -- internal/build がメタデータに入れた JSON（16進数の文字列）を読む。
 -- 空なら nil。読めなければ、warning を警告して nil を返す（黙って表紙などを落とさない）。
 local function decode_json(hex, warning)
   if hex == nil or hex == '' or pandoc.json == nil then
     return nil
   end
-  local text = hex:gsub('%x%x', function(byte)
-    return string.char(tonumber(byte, 16))
-  end)
+  local text = from_hex(hex)
   local ok, value = pcall(pandoc.json.decode, text, false)
   if not ok or type(value) ~= 'table' then
     warn(warning)
@@ -139,6 +144,7 @@ local settings = {
   bibliography_title = '参考文献', -- 文献の一覧の見出し（空なら見出しを付けない）
   cover_json = '',               -- 表紙のレイアウト（JSON を16進数にしたもの。decode_json で読む）
   docx_json = '',                -- Word の寸法（同上。Word のときだけ）
+  page_title = '',               -- HTML のページの題名（16進数にしたもの。HTML のときだけ）
 }
 
 local function read_settings(meta)
@@ -187,8 +193,7 @@ end
 -- フロントマターで使えるのは title・author・cover・bibliography だけ。ほかのキー（geometry、
 -- header-includes など）は、Pandoc のテンプレートに反映されないように取り除く。
 -- （警告は前処理が行番号つきで出している。cover は、最初の走査で表紙の値を読んでから取り除く）
--- HTML では、internal/build が --metadata で渡すページの題名（pagetitle）も残す
--- （取り除くと、<title> が「body」になり、Pandoc が警告を出す）。
+-- HTML のページの題名（pagetitle）は、取り除いたあとで、internal/build が渡した値を入れる。
 -- bibliography（文献のファイル）は、このフィルタのあとの citeproc が読む。
 -- csl と link-citations は internal/build がコマンドラインで渡す（フロントマターより優先される）。
 local META_KEYS = { title = true, author = true, bibliography = true, csl = true, ['link-citations'] = true }
@@ -196,7 +201,7 @@ local META_KEYS = { title = true, author = true, bibliography = true, csl = true
 local function drop_unsupported_meta(meta)
   local keys = {}
   for key, _ in pairs(meta) do
-    if not META_KEYS[key] and not (key == 'pagetitle' and FORMAT:match('^html')) then
+    if not META_KEYS[key] then
       keys[#keys + 1] = key
     end
   end
@@ -207,6 +212,11 @@ end
 
 local function move_title_and_author(meta)
   drop_unsupported_meta(meta)
+  -- HTML のページの題名（<title>）。ないと、<title> が「body」になり、Pandoc が警告を出す。
+  -- MetaString にして、Markdown として読ませない
+  if FORMAT:match('^html') and settings.page_title ~= '' then
+    meta.pagetitle = pandoc.MetaString(from_hex(settings.page_title))
+  end
   move_to_pdf_metadata(meta, 'title')
   move_to_pdf_metadata(meta, 'author')
   return meta

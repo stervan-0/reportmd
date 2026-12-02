@@ -3,7 +3,7 @@
 #
 # - Actions のタブで release を選び、「Run workflow」で動かす（ブランチは main のまま）。
 #   タグの欄が空なら、internal/cli/cli.go の Version から v0.23.0 のようなタグにする。
-#   そのタグがまだなければ、ビルドとテストがすべて通ったあとで、main の今のコミットに付けて作る
+#   そのタグがまだなければ、ビルドとテストがすべて通ったあとで、実行した時点の main のコミットに付けて作る
 #   （途中で失敗したら、タグは作らない）。既にあるタグを書けば、そのタグで作り直す。
 # - v で始まるタグ（例: v0.23.0）を push する。
 #
@@ -30,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "リリースするタグ（例: v0.23.0）。空なら Version から決める。まだないタグは、main の今のコミットに作る"
+        description: "リリースするタグ（例: v0.23.0）。空なら Version から決める。まだないタグは、実行した時点の main のコミットに作る"
         required: false
         default: ""
 
@@ -91,7 +91,7 @@ jobs:
               sha=$out
               create=false
             elif printf '%s' "$out" | grep -q 'HTTP 404\|HTTP 422'; then
-              # まだないタグ: 既定のブランチの今のコミットに、release ジョブで作る
+              # まだないタグ: 実行した時点の既定のブランチのコミットに、release ジョブで作る
               if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
                 echo "::error::新しいタグ $tag を作れるのは、$DEFAULT_BRANCH で動かしたときだけです（今は $GITHUB_REF）"
                 exit 1

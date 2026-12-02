@@ -229,8 +229,19 @@ test('Docker で reportmd を動かせなかったこと', () => {
   assert.strictEqual(dockerFailure('error during connect: this error may indicate that the docker daemon is not running', 1), 'no-daemon');
   // reportmd 自身のエラー（文書に「No such image」と書いてあっても、終了コードが 125 でなければ違う）
   assert.strictEqual(dockerFailure('a.reportmd:3: error: No such image: fig.png', 1), null);
+  // reportmd の出力に、Docker が動いていない・権限がないときの文言があっても、docker 自身のエラーでなければ違う
+  assert.strictEqual(dockerFailure('a.reportmd:3: error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 1), null);
+  assert.strictEqual(dockerFailure('a.reportmd:3: warning: 引用\nCannot connect to the Docker daemon at unix:///var/run/docker.sock.', 1), null);
+  assert.strictEqual(dockerFailure('a.reportmd:5: error: permission denied while trying to connect to the docker API', 1), null);
+  assert.strictEqual(dockerFailure('a.reportmd:5: error: error during connect', 1), null);
   assert.strictEqual(dockerFailure('a.pdf を出力しました', 0), null);
   assert.strictEqual(dockerFailure('', null), null);
+  // docker のエラーより前の、wsl.exe や docker の警告と空行は飛ばす
+  assert.strictEqual(dockerFailure('wsl: localhost のプロキシの設定が検出されましたが、WSL にミラーリングされていません。\nCannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 1), 'no-daemon');
+  assert.strictEqual(dockerFailure('\r\nWARNING: Error loading config file: /home/sou/.docker/config.json: permission denied\r\npermission denied while trying to connect to the docker API at unix:///var/run/docker.sock', 1), 'no-permission');
+  assert.strictEqual(dockerFailure('wsl: 警告\nWARNING: Error loading config file: x\n\ndocker: error during connect: Head "http://%2F%2F.%2Fpipe%2Fdocker_engine/_ping": open //./pipe/docker_engine', 1), 'no-daemon');
+  // 飛ばすのは警告だけで、reportmd の出力のあとの文言は、これまでどおり Docker の問題としない
+  assert.strictEqual(dockerFailure('WARNING: x\na.reportmd:3: error: 引用\nCannot connect to the Docker daemon at unix:///var/run/docker.sock.', 1), null);
   // 権限がない（Linux で docker グループに入っていない）
   assert.strictEqual(dockerFailure('permission denied while trying to connect to the docker API at unix:///var/run/docker.sock', 1), 'no-permission');
   assert.strictEqual(dockerFailure('docker: permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock', 126), 'no-permission');

@@ -109,32 +109,36 @@ func TestFormatFromPath(t *testing.T) {
 func TestPandocArgsHighlight(t *testing.T) {
 	paths := map[string]string{"body.md": "b.md", "filter.lua": "f.lua", "meta.json": "m.json"}
 	for _, format := range []Format{LaTeX, HTML, Docx, Pptx} {
-		if args := strings.Join(PandocArgs(paths, "out", format, "t", ""), " "); strings.Contains(args, "highlight") {
+		if args := strings.Join(PandocArgs(paths, "out", format, ""), " "); strings.Contains(args, "highlight") {
 			t.Errorf("%s: 既定では構文の色を付ける: %s", format, args)
 		}
-		if args := strings.Join(PandocArgs(paths, "out", format, "t", "--syntax-highlighting=none"), " "); !strings.Contains(args, " --syntax-highlighting=none ") {
+		if args := strings.Join(PandocArgs(paths, "out", format, "--syntax-highlighting=none"), " "); !strings.Contains(args, " --syntax-highlighting=none ") {
 			t.Errorf("%s: 色を付けない引数を渡す: %s", format, args)
 		}
 	}
 }
 
 // HTML のページの題名（<title>）は、設定の document.title、なければ入力ファイル名にする。
-// 実際の引数で Pandoc を動かし、filter.lua が pagetitle を取り除かないことも確かめる。
+// 実際の引数で Pandoc を動かし、filter.lua が pagetitle を入れることも確かめる。
+// 日本語の題名は、UTF-8 でないロケール（LANG が空など）でも文字化けしない。
 func TestHTMLPageTitle(t *testing.T) {
 	if _, err := exec.LookPath("pandoc"); err != nil {
 		t.Skip("pandoc が見つかりません")
 	}
-	cases := []struct{ name, title, frontMatter, want string }{
-		{"入力ファイル名", "", "", "<title>report</title>"},
-		{"フロントマターの title があっても入力ファイル名", "", "---\ntitle: 表題\n---\n\n", "<title>report</title>"},
-		{"document.title", "設定の題名", "", "<title>設定の題名</title>"},
+	cases := []struct{ name, input, title, frontMatter, want string }{
+		{"入力ファイル名", "report", "", "", "<title>report</title>"},
+		{"日本語の入力ファイル名", "報告書", "", "", "<title>報告書</title>"},
+		{"フロントマターの title があっても入力ファイル名", "report", "", "---\ntitle: 表題\n---\n\n", "<title>report</title>"},
+		{"フロントマターの pagetitle より入力ファイル名", "report", "", "---\npagetitle: 別の題名\n---\n\n", "<title>report</title>"},
+		{"document.title", "report", "設定の題名", "", "<title>設定の題名</title>"},
+		{"document.title は Markdown として読まない", "report", "a *b* & c", "", "<title>a *b* &amp; c</title>"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			cfg := config.Default()
 			cfg.Document.Title = c.title
-			opts := Options{Input: filepath.Join(dir, "report.reportmd"), Config: cfg}
+			opts := Options{Input: filepath.Join(dir, c.input+".reportmd"), Config: cfg}
 			output := filepath.Join(dir, "out.html")
 			warnings, err := runPandoc(dir, c.frontMatter+"本文\n", output, HTML, opts, "")
 			if err != nil {
