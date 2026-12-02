@@ -68,8 +68,6 @@ local function warn(message, line)
   io.stderr:write(location .. ': warning: ' .. message .. '\n')
 end
 
--- internal/build がメタデータに入れた JSON（16進数の文字列）を読む。
--- 空なら nil。読めなければ、warning を警告して nil を返す（黙って表紙などを落とさない）。
 -- 16進数の文字列を、元のバイト列に戻す
 local function from_hex(hex)
   return (hex:gsub('%x%x', function(byte)
@@ -77,6 +75,8 @@ local function from_hex(hex)
   end))
 end
 
+-- internal/build がメタデータに入れた JSON（16進数の文字列）を読む。
+-- 空なら nil。読めなければ、warning を警告して nil を返す（黙って表紙などを落とさない）。
 local function decode_json(hex, warning)
   if hex == nil or hex == '' or pandoc.json == nil then
     return nil
