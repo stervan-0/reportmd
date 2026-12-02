@@ -266,8 +266,8 @@ function resolveDocker(dir, env) {
  *   'docker-error'：そのほか、docker run がコンテナを動かせなかった（終了コード 125）
  * docker run は、コンテナを動かせなかったとき終了コード 125 で終わる（reportmd 自身の終了コードは 0〜2）。
  * Docker が動いていない・権限がないときの終了コードは、版や OS によって 1 のこともあるので、文言で見分ける。
- * ただし、終了コードが 125 でなければ、出力の最初の行が docker 自身のエラーの形（docker: を付けることもある）の
- * ときに限る。reportmd の出力（文書を引用したエラーなど）に同じ文言があっても、Docker の問題とはしない
+ * ただし、終了コードが 125 でなければ、出力の最初の行（wsl: や WARNING: で始まる警告と空行は飛ばす）が
+ * docker 自身のエラーの形（docker: を付けることもある）のときに限る。reportmd の出力（文書を引用したエラーなど）に同じ文言があっても、Docker の問題とはしない
  * （docker がコンテナを動かせなかったときは、reportmd は何も出力していないので、docker のエラーが最初の行になる）。
  * @param {string} text docker の出力（標準出力と標準エラー出力をまとめたもの）
  * @param {number | null} exitCode
@@ -277,7 +277,9 @@ function dockerFailure(text, exitCode) {
   if (exitCode === 0 || exitCode === null) return null;
   if (exitCode === 127 && /docker: (?:command )?not found/.test(text)) return 'no-docker';
   if (/The command 'docker' could not be found in this WSL/.test(text)) return 'no-docker';
-  const first = text.trimStart().split(/\r?\n/, 1)[0];
+  // docker のエラーより前に出ることがある行（WSL の wsl.exe の警告、docker の「WARNING: Error loading config
+  // file」などの警告、空行）は飛ばす
+  const first = text.split(/\r?\n/).find((line) => !/^\s*$|^\s*(?:wsl|warning):/i.test(line))?.trimStart() || '';
   const fromDocker = (pattern) => (exitCode === 125 ? pattern.test(text) : new RegExp(`^(?:docker: )?(?:${pattern.source})`, 'i').test(first));
   if (fromDocker(/permission denied while trying to connect to the docker/i)) return 'no-permission';
   if (fromDocker(/Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect/i)) return 'no-daemon';
