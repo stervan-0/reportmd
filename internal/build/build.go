@@ -318,6 +318,13 @@ func WorkFiles(dir, markdown string, cfg *config.Config, source string, format F
 	if err := FilterData(metadata, cfg, format); err != nil {
 		return nil, err
 	}
+	if format == HTML {
+		// HTML のページの題名。コマンドライン（--metadata）で渡すと、UTF-8 でないロケール
+		// （LANG が空など）では、Pandoc が日本語の引数を読めず、題名が文字化けする。
+		// メタデータのファイルは Pandoc が UTF-8 で読むので、filter.lua に16進数の文字列で渡す
+		// （文字列のままでは Markdown として読まれる）。
+		metadata["reportmd"].(map[string]any)["page_title"] = hex.EncodeToString([]byte(PageTitle(cfg, source)))
+	}
 	meta, err := json.Marshal(metadata)
 	if err != nil {
 		return nil, err
@@ -354,11 +361,20 @@ func WorkFiles(dir, markdown string, cfg *config.Config, source string, format F
 	return paths, nil
 }
 
+// PageTitle は、HTML のページの題名（<title>）。設定の document.title、なければ入力ファイル名
+// （拡張子を除く）。
+func PageTitle(cfg *config.Config, input string) string {
+	if title := cfg.Document.Title; strings.TrimSpace(title) != "" {
+		return title
+	}
+	base := filepath.Base(input)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
 // PandocArgs は、Pandoc の引数を作る。
-// title は HTML のページの題名（文書に title がない場合に使う）。
 // noHighlight は、コードブロックに構文の色を付けないとき（code.highlight が false）に渡す引数
 // （NoHighlightArg）。空なら色を付ける。
-func PandocArgs(paths map[string]string, output string, format Format, title string, noHighlight string) []string {
+func PandocArgs(paths map[string]string, output string, format Format, noHighlight string) []string {
 	args := []string{
 		paths["body.md"],
 		"-f", pandocReader,
@@ -386,7 +402,8 @@ func PandocArgs(paths map[string]string, output string, format Format, title str
 			"--include-in-header="+paths["preamble.tex"],
 			"-V", "indent=true") // Pandoc 標準の段落間隔・字下げなしの設定を無効にする
 	case HTML:
-		args = append(args, "-t", "html5", "-s", "--mathml", "--metadata=pagetitle:"+title)
+		// ページの題名（pagetitle）は、filter.lua が設定の page_title から入れる（WorkFiles）
+		args = append(args, "-t", "html5", "-s", "--mathml")
 	case Docx:
 		// 設定を反映した雛形（docx.go）のスタイルを使う
 		args = append(args, "-t", "docx", "--reference-doc="+paths[referenceDocxName])
@@ -452,16 +469,11 @@ func runPandoc(dir, markdown, output string, format Format, opts Options, source
 			return "", err
 		}
 	}
-	title := opts.Config.Document.Title
-	if strings.TrimSpace(title) == "" {
-		base := filepath.Base(opts.Input)
-		title = strings.TrimSuffix(base, filepath.Ext(base))
-	}
 	noHighlight := ""
 	if !opts.Config.Code.Highlight {
 		noHighlight = NoHighlightArg()
 	}
-	cmd := exec.Command("pandoc", PandocArgs(paths, output, format, title, noHighlight)...)
+	cmd := exec.Command("pandoc", PandocArgs(paths, output, format, noHighlight)...)
 	// 画像などの相対パスは、入力ファイルのある場所を基準にする
 	cmd.Dir = filepath.Dir(opts.Input)
 	var stderr bytes.Buffer
