@@ -229,6 +229,11 @@ test('Docker で reportmd を動かせなかったこと', () => {
   assert.strictEqual(dockerFailure('error during connect: this error may indicate that the docker daemon is not running', 1), 'no-daemon');
   // reportmd 自身のエラー（文書に「No such image」と書いてあっても、終了コードが 125 でなければ違う）
   assert.strictEqual(dockerFailure('a.reportmd:3: error: No such image: fig.png', 1), null);
+  // reportmd の出力に、Docker が動いていない・権限がないときの文言があっても、docker 自身のエラーでなければ違う
+  assert.strictEqual(dockerFailure('a.reportmd:3: error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?', 1), null);
+  assert.strictEqual(dockerFailure('a.reportmd:3: warning: 引用\nCannot connect to the Docker daemon at unix:///var/run/docker.sock.', 1), null);
+  assert.strictEqual(dockerFailure('a.reportmd:5: error: permission denied while trying to connect to the docker API', 1), null);
+  assert.strictEqual(dockerFailure('a.reportmd:5: error: error during connect', 1), null);
   assert.strictEqual(dockerFailure('a.pdf を出力しました', 0), null);
   assert.strictEqual(dockerFailure('', null), null);
   // 権限がない（Linux で docker グループに入っていない）
