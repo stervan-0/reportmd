@@ -293,7 +293,8 @@ function run(args, dir, onStart) {
         if (docker) log(`reportmd ${args.join(' ')}（Docker）`, result.text);
         showProblem(result.failure);
       }
-      else if (docker && code !== null) clearDockerProblems();
+      // 止めた実行は、Docker で実行できたかどうかわからないので、通知を出せる状態に戻さない
+      else if (docker && code !== null && !result.killed) clearDockerProblems();
       resolve(result);
     });
   });

@@ -190,6 +190,26 @@ test('Docker で実行する', { skip }, async (t) => {
     delete process.env.FAKE_DOCKER;
   });
 
+  await t.test('止めた check では、Docker が動いていないことを、また知らせる状態に戻さない', async () => {
+    const file = write('g.reportmd', '本文\n');
+    const doc = await open(file);
+    process.env.FAKE_DOCKER = 'no-daemon';
+    await mock.events.save.fire(doc);
+    const before = errors().length;
+    assert.strictEqual(errors().at(-1), 'Docker が動いていません。Docker（Docker Desktop）を起動してください。');
+    fs.writeFileSync(logFile, '');
+    process.env.FAKE_DOCKER = 'slow-check';
+    const first = mock.commands.get('reportmd.check')();
+    await waitFor(() => calls().some((l) => l.endsWith('reportmd check g.reportmd')), '1回目の check の開始');
+    // 次の check（Docker は動いていない）が、1回目の check を止める
+    process.env.FAKE_DOCKER = 'no-daemon';
+    await mock.events.save.fire(doc);
+    await first;
+    await mock.events.save.fire(doc);
+    delete process.env.FAKE_DOCKER;
+    assert.deepStrictEqual(errors().slice(before), []);
+  });
+
   await t.test('reportmd の出力に Docker の問題の文言があっても、Docker の問題とは知らせない', async () => {
     const file = write('f.reportmd', '本文\n');
     await open(file);
