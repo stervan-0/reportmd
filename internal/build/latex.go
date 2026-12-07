@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,9 +41,23 @@ func runLaTeX(dir, input, output, source string, reused bool) (int, error) {
 		return runs, err
 	}
 	if err := copyAtomic(filepath.Join(dir, texName+".pdf"), output); err != nil {
-		return runs, &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err)}
+		return runs, writePDFError(output, err)
 	}
 	return runs, nil
+}
+
+// writePDFError は、PDF を output に書き込めなかったときのエラーを返す。
+// 既にある output への名前の変更が権限（Windows では共有違反も）で失敗したなら、ほかのアプリ
+// （PDF ビューアーなど）が output を開いているためと考えて、閉じるように知らせる
+// （Windows では、開いているファイルを置き換えられない）。
+func writePDFError(output string, err error) error {
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) && linkErr.Op == "rename" && (errors.Is(err, fs.ErrPermission) || isSharingViolation(err)) {
+		if _, statErr := os.Stat(output); statErr == nil {
+			return &Error{Message: OutputInUseMessage(output, false), Err: ErrOutputInUse}
+		}
+	}
+	return &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err)}
 }
 
 func latexUntilStable(dir, input, source string) (int, error) {

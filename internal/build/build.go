@@ -45,9 +45,25 @@ type Error struct {
 	File    string
 	Line    int // 入力ファイルの行番号（推定。わからなければ 0）
 	Message string
+	Err     error // 原因（errors.Is で ErrOutputInUse などを調べるため。なければ nil）
 }
 
 func (e *Error) Error() string { return e.Message }
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// ErrOutputInUse は、出力先をほかのアプリ（PDF ビューアーなど）が開いていて置き換えられないことを表す。
+var ErrOutputInUse = errors.New("出力先をほかのアプリが開いている")
+
+// OutputInUseMessage は、ErrOutputInUse のときのメッセージ。
+// watch なら、閉じたあとは入力を保存し直せばよい（出力先は監視していないので、閉じただけでは生成し直さない）。
+func OutputInUseMessage(output string, watching bool) string {
+	retry := "閉じてからもう一度実行してください"
+	if watching {
+		retry = "閉じてから入力ファイルをもう一度保存してください"
+	}
+	return fmt.Sprintf("%s を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、%s", filepath.Base(output), retry)
+}
 
 // Format は出力形式。
 type Format string

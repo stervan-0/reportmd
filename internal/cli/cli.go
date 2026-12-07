@@ -365,6 +365,9 @@ func (c *CLI) build(args []string, watch bool) int {
 		if result != nil && result.TempDir != "" {
 			defer fmt.Fprintf(c.Stderr, "一時ファイルを残しました: %s\n", result.TempDir)
 		}
+		if watching && errors.Is(err, build.ErrOutputInUse) {
+			return c.fail(diagnostic(input, 0, "error", build.OutputInUseMessage(output, true)))
+		}
 		if err != nil {
 			return c.reportError(input, err)
 		}
