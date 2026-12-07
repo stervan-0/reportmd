@@ -1,10 +1,12 @@
 package build
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"reportmd/internal/config"
@@ -51,6 +53,36 @@ func TestCopyAtomic(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(dst))
 	if len(entries) != 1 {
 		t.Errorf("一時ファイルが残っている: %v", entries)
+	}
+}
+
+func TestWritePDFError(t *testing.T) {
+	dir := t.TempDir()
+	output := filepath.Join(dir, "test.pdf")
+	os.WriteFile(output, []byte("%PDF-old"), 0o644)
+	tmp := filepath.Join(dir, ".test.pdf.123.tmp")
+	denied := &os.LinkError{Op: "rename", Old: tmp, New: output, Err: syscall.EACCES}
+
+	// 開いている PDF を置き換えられない：閉じるように知らせる
+	want := "test.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"
+	if got := writePDFError(output, denied).Error(); got != want {
+		t.Errorf("開いている PDF:\n%q\nwant\n%q", got, want)
+	}
+	// 出力先がまだない、または権限以外のエラーなら、元のエラーを示す
+	missing := filepath.Join(dir, "none.pdf")
+	other := &os.LinkError{Op: "rename", Old: tmp, New: output, Err: syscall.EXDEV}
+	for name, c := range map[string]struct {
+		output string
+		err    error
+	}{
+		"出力先がない": {missing, &os.LinkError{Op: "rename", Old: tmp, New: missing, Err: syscall.EACCES}},
+		"権限以外":   {output, other},
+		"一時ファイル": {output, &fs.PathError{Op: "open", Path: tmp, Err: syscall.EACCES}},
+	} {
+		got := writePDFError(c.output, c.err).Error()
+		if !strings.HasPrefix(got, "PDF を書き込めません（") || !strings.Contains(got, c.err.Error()) {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }
 
