@@ -1,6 +1,8 @@
 package build
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -59,30 +61,46 @@ func TestCopyAtomic(t *testing.T) {
 func TestWritePDFError(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "test.pdf")
-	os.WriteFile(output, []byte("%PDF-old"), 0o644)
+	if err := os.WriteFile(output, []byte("%PDF-old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tmp := filepath.Join(dir, ".test.pdf.123.tmp")
-	denied := &os.LinkError{Op: "rename", Old: tmp, New: output, Err: syscall.EACCES}
+	rename := func(dst string, errno error) error {
+		return &os.LinkError{Op: "rename", Old: tmp, New: dst, Err: errno}
+	}
 
 	// 開いている PDF を置き換えられない：閉じるように知らせる
 	want := "test.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"
-	if got := writePDFError(output, denied).Error(); got != want {
-		t.Errorf("開いている PDF:\n%q\nwant\n%q", got, want)
+	for name, err := range map[string]error{
+		"EACCES": rename(output, syscall.EACCES),
+		"EPERM":  rename(output, syscall.EPERM),
+		"包んだエラー": fmt.Errorf("copy: %w", rename(output, syscall.EACCES)),
+	} {
+		got := writePDFError(output, err)
+		if got.Error() != want || !errors.Is(got, ErrOutputInUse) {
+			t.Errorf("%s:\n%q\nwant\n%q", name, got, want)
+		}
 	}
 	// 出力先がまだない、または権限以外のエラーなら、元のエラーを示す
 	missing := filepath.Join(dir, "none.pdf")
-	other := &os.LinkError{Op: "rename", Old: tmp, New: output, Err: syscall.EXDEV}
 	for name, c := range map[string]struct {
 		output string
 		err    error
 	}{
-		"出力先がない": {missing, &os.LinkError{Op: "rename", Old: tmp, New: missing, Err: syscall.EACCES}},
-		"権限以外":   {output, other},
+		"出力先がない": {missing, rename(missing, syscall.EACCES)},
+		"権限以外":   {output, rename(output, syscall.EXDEV)},
 		"一時ファイル": {output, &fs.PathError{Op: "open", Path: tmp, Err: syscall.EACCES}},
 	} {
-		got := writePDFError(c.output, c.err).Error()
-		if !strings.HasPrefix(got, "PDF を書き込めません（") || !strings.Contains(got, c.err.Error()) {
+		got := writePDFError(c.output, c.err)
+		if !strings.HasPrefix(got.Error(), "PDF を書き込めません（") || !strings.Contains(got.Error(), c.err.Error()) || errors.Is(got, ErrOutputInUse) {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+}
+
+func TestOutputInUseMessage(t *testing.T) {
+	if got := OutputInUseMessage("/work/test.pdf", true); !strings.HasPrefix(got, "test.pdf を上書きできません。") || !strings.HasSuffix(got, "閉じてから入力ファイルをもう一度保存してください") {
+		t.Errorf("watch: %q", got)
 	}
 }
 

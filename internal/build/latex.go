@@ -47,13 +47,14 @@ func runLaTeX(dir, input, output, source string, reused bool) (int, error) {
 }
 
 // writePDFError は、PDF を output に書き込めなかったときのエラーを返す。
-// 既にある output への名前の変更が権限で失敗したなら、ほかのアプリ（PDF ビューアーなど）が
-// output を開いているためと考えて、閉じるように知らせる（Windows では、開いているファイルを置き換えられない）。
+// 既にある output への名前の変更が権限（Windows では共有違反も）で失敗したなら、ほかのアプリ
+// （PDF ビューアーなど）が output を開いているためと考えて、閉じるように知らせる
+// （Windows では、開いているファイルを置き換えられない）。
 func writePDFError(output string, err error) error {
 	var linkErr *os.LinkError
-	if errors.As(err, &linkErr) && linkErr.Op == "rename" && errors.Is(err, fs.ErrPermission) {
+	if errors.As(err, &linkErr) && linkErr.Op == "rename" && (errors.Is(err, fs.ErrPermission) || isSharingViolation(err)) {
 		if _, statErr := os.Stat(output); statErr == nil {
-			return &Error{Message: fmt.Sprintf("%s を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください", filepath.Base(output))}
+			return &Error{Message: OutputInUseMessage(output, false), Err: ErrOutputInUse}
 		}
 	}
 	return &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err)}
