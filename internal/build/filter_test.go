@@ -127,8 +127,8 @@ var filterCases = []filterCase{
 	{name: "図は浮動体にしない", rmd: "![f:システム構成図](a.png)\n", format: "latex", has: []string{`\begin{samepage}\begin{center}`, "図1 システム構成図"}, hasNot: []string{`\begin{figure}`, `\caption`}},
 	{name: "図のキャプションは既定で下", rmd: "![f:図](a.png)\n", format: "latex", order: []string{`\includegraphics`, "図1 図"}},
 	{name: "figure_position top", rmd: "![f:図](a.png)\n", format: "latex", settings: map[string]any{"figure_position": "top"}, order: []string{"図1 図", `\includegraphics`}},
-	{name: "表のキャプションは既定で上", rmd: "![t:実験結果]\n" + smallTable, format: "latex", has: []string{`\reportmdtablecaption{b}{表1 実験結果}`, `\reportmdcaptiontop{2}`}, hasNot: []string{`\caption`, `\reportmdcaptionbottom`}, order: []string{"表1 実験結果", `\begin{longtable}`, `\reportmdcaptiontop{2}`, `\reportmdruletop`, `\endfirsthead`}},
-	{name: "table_position bottom", rmd: "![t:実験結果]\n" + smallTable, format: "latex", settings: map[string]any{"table_position": "bottom"}, has: []string{`\reportmdtablecaption{t}{表1 実験結果}`}, hasNot: []string{`\reportmdcaptiontop`}, order: []string{`\endfoot`, `\endlastfoot`, `A & 10 \\*`, `\reportmdrulebottom`, `\noalign{\nobreak}\reportmdcaptionbottom{2}`, `\end{longtable}`}},
+	{name: "表のキャプションは既定で上", rmd: "![t:実験結果]\n" + smallTable, format: "latex", has: []string{`\reportmdcaptionbegin{t}表1 実験結果\reportmdcaptionend`, `\reportmdcaptiontop{2}`}, hasNot: []string{`\caption`, `\reportmdcaptionbottom`}, order: []string{"表1 実験結果", `\begin{longtable}`, `\reportmdcaptiontop{2}`, `\reportmdruletop`, `\endfirsthead`}},
+	{name: "table_position bottom", rmd: "![t:実験結果]\n" + smallTable, format: "latex", settings: map[string]any{"table_position": "bottom"}, hasNot: []string{`\reportmdcaptiontop`, `\reportmdcaptionbegin`}, order: []string{`\endfoot`, `\endlastfoot`, `A & 10 \\*`, `\reportmdrulebottom`, `\noalign{\nobreak}\reportmdcaptionbottom{2}`, "表1", "実験結果", `\reportmdcaptionbottomend`, `\end{longtable}`}},
 	{name: "画像の width", rmd: "![f:図](a.png){width=50%}\n", format: "latex", has: []string{`width=0.5\textwidth`}},
 
 	// 表の組版
@@ -152,7 +152,13 @@ var filterCases = []filterCase{
 		count: map[string]int{`\reportmdcollectnotes`: 1, `見出しの脚注`: 1},
 		order: []string{`{\reportmdcollectnotes\reportmdtablehead{a\footnote{見出しの脚注}}}`, `\endfirsthead`, `\endhead`, `\endlastfoot`, `\reportmdtablenotes`, `2\footnote{セルの脚注}`}},
 	{name: "キャプションの脚注はそのまま", rmd: "![t:結果[^1]]\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[^1]: キャプションの脚注\n", format: "latex",
-		has: []string{`\reportmdtablecaption{b}{表1 結果\footnote{キャプションの脚注}}`}, hasNot: []string{`\reportmdcollectnotes`, `\footnotemark`}},
+		has: []string{`\reportmdcaptionbegin{t}表1 結果\footnote{キャプションの脚注}\reportmdcaptionend`}, hasNot: []string{`\reportmdcollectnotes`, `\footnotemark`}},
+	{name: "キャプションの脚注にコードブロックがあれば分割しない", rmd: "![t:結果[^1]]\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[^1]: 脚注\n\n    ```\n    a#b\n    ```\n", format: "latex",
+		has: []string{`\begin{reportmdtablebox}`, `\begin{tabular}`}, hasNot: []string{"longtable", `\reportmdcaptionbegin`}},
+	{name: "上のキャプションの verb は分割する表のまま", rmd: "![t:a `\\verb|#|`{=latex} b]\n| a | b |\n|---|---|\n| 1 | 2 |\n", format: "latex",
+		has: []string{`\begin{longtable}`, `\reportmdcaptionbegin{t}`}},
+	{name: "下のキャプションの verb は分割しない", rmd: "![t:a `\\verb|#|`{=latex} b]\n| a | b |\n|---|---|\n| 1 | 2 |\n", format: "latex", settings: map[string]any{"table_position": "bottom"},
+		has: []string{`\begin{tabular}`}, hasNot: []string{"longtable"}},
 	{name: "width full は脚注を tabularx に集める", rmd: "| a | b |\n|---|---|\n| 1 | 2 |\n", format: "latex", settings: map[string]any{"table_width": "full"},
 		has: []string{`\reportmdxltabular\begin{xltabular}`}},
 	{name: "箇条書きの最初の引用の中の表は tabular", rmd: "- > | a | b |\n  > |---|---|\n  > | 1 | 2 |\n", format: "latex",
@@ -166,7 +172,7 @@ var filterCases = []filterCase{
 	{name: "width full は xltabular", rmd: "![t:結果]\n" + threeRows, format: "latex", settings: map[string]any{"table_width": "full"}, has: []string{`\begin{xltabular}{\linewidth}{!{\reportmdvside}>{\raggedright\arraybackslash}X!{\reportmdvrule}>{\raggedleft\arraybackslash}X!{\reportmdvside}}`, `\end{xltabular}`}},
 	{name: "脚注の中の width full は tabularx", rmd: "本文[^1]\n\n[^1]: 脚注\n\n    | a | b |\n    |---|---|\n    | 1 | 2 |\n", format: "latex", settings: map[string]any{"table_width": "full"}, has: []string{`\begin{tabularx}{\linewidth}`}},
 	{name: "![t] のない表も同じ形・番号なし", rmd: threeRows, format: "latex", has: []string{`\begin{longtable}`}, hasNot: []string{"表1", "reportmdtablecaption", "reportmdcaption"}},
-	{name: "標準のキャプションはそのまま", rmd: threeRows + "\n: 標準のキャプション\n", format: "latex", hasNot: []string{"表1"}, order: []string{`\reportmdtablecaption{b}{標準のキャプション}`, `\begin{longtable}`, `\reportmdcaptiontop{2}`}},
+	{name: "標準のキャプションはそのまま", rmd: threeRows + "\n: 標準のキャプション\n", format: "latex", hasNot: []string{"表1"}, order: []string{`\reportmdcaptionbegin{t}標準のキャプション\reportmdcaptionend`, `\begin{longtable}`, `\reportmdcaptiontop{2}`}},
 
 	// 参照
 	{name: "@名前 を図表の番号に", rmd: refDoc + "@sys と @result と @third を参照。\n", format: "plain", has: []string{"図1 と 表1 と 図3 を参照。"}},

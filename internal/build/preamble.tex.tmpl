@@ -48,16 +48,20 @@
 % 表の最初の部分がページに入らなければ、入らない高さの空き（\kern）を一度置いてページを溢れさせ、
 % 見出しの前で改ページさせる（longtable のように \vfil\break すると、見出しだけがページの最後に残る）
 \newif\ifreportmdtablenobreak
-\patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{}
-\patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{}
+% 変更できなかった（longtable などの版が変わった）ときは、警告を出す（表は longtable のとおりに組まれる）
+\def\reportmd@patchfailed#1{\GenericWarning{}{reportmd Warning: #1 を変更できませんでした（表の改ページの調整が効きません）}}
+\patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{\reportmd@patchfailed{\string\LT@start}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
 % 使っても入らないように空きを足して、見出しの前で改ページさせる。見出し（\reportmd@headstart から今まで。
-% 見出しのあとでページが変わっていれば、ページの初めから）と一緒には次のページにも入らないときは、
+% 見出しのあとでページが変わっていれば（\c@page で調べる）、ページの初めから）と一緒には次のページにも入らないときは、
 % 送っても収まらないので、longtable のとおり見出しのあとで改ページする
 \newdimen\reportmd@headstart
-\pretocmd{\@startsection}{\par\global\reportmd@headstart\pagetotal}{}{}
+% 見出しが続くとき（直前が見出しで \@nobreak のとき）は、最初の見出しの前の位置のままにする
+\def\reportmd@headpage{0}
+\pretocmd{\@startsection}{\par\if@nobreak\else\global\reportmd@headstart\pagetotal\xdef\reportmd@headpage{\the\c@page}\fi}{}{\reportmd@patchfailed{\string\@startsection}}
 \newcommand{\reportmdtablepush}{\dimen@ii\dimen@\advance\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal
-  \@tempdima\pagetotal\ifdim\pagetotal<\reportmd@headstart\else\advance\@tempdima-\reportmd@headstart\fi
+  \@tempdima\pagetotal\ifnum\c@page=\reportmd@headpage\relax\advance\@tempdima-\reportmd@headstart\fi
   \advance\@tempdima\dimen@ii
   \ifdim\@tempdima>\textheight\vfil\break\else
     \advance\dimen@ii\pageshrink\advance\dimen@ii\@ne sp\kern\dimen@ii\penalty9999\kern-\dimen@ii\fi}
@@ -72,9 +76,10 @@
 % 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
 % 表のあと（\reportmdtableend）は、次の行との行送りを、表の最後の行（下のキャプション）の深さから測る。
 % キャプションがなければ、深い行のあとと同じく \lineskip にする
+\newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さから求める）
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\let\reportmd@LTftntext\LT@p@ftntext\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+\newcommand{\reportmdtablestyle}{\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
   \LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \ifvmode\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\ifdim\prevdepth>-1000\p@
@@ -108,36 +113,45 @@
 {{- end}}
 % 分割したページの下端の線を、行の間の線に重ねる
 \newcommand{\reportmdtablebreakfoot}{ {{- if .TableRowsRule}}\noalign{\vskip-{{.TableRowsRule}}}{{end -}} }
-% 表のキャプション（#1：b なら表の上、t なら表の下。#2：キャプション）。
-% 表の外で、本文の書式で組んでおき、表の中の行（\reportmdcaptiontop・\reportmdcaptionbottom。#1：列の数）に置く。
+% 表のキャプション。本文の書式で箱（\reportmdcaptionbox）に組み、表の中の行（\reportmdcaptiontop・\reportmdcaptionbottom。
+% #1：列の数）に置く。キャプションは \reportmdcaptionbegin{t|b}（t なら表の上、b なら表の下）と \reportmdcaptionend の間に
+% 書く（命令の引数にしないので、\verb なども使える）。上のキャプションは表の前に、下のキャプションは表の最後の行の中で組む。
+% 前後の空きを本文の行と同じに求めるため、上のキャプション（t）は最初の行を、下のキャプション（b）は最後の行を、箱の基準の線にする
 % キャプションと表の間は、本文の半行ぶんの空き（と \lineskip）にする
-\newsavebox{\reportmdcaptionbox}
-\newlength{\reportmdcaptiongap}
-% 表の中の行では、表の文字の大きさ（\reportmdtablefont）でなく、本文の文字で組む。
-% 脚注：表の外で組むのは高さを測るためだけなので、脚注の番号（hyperref の番号も）を元に戻す。
-% 表の中の行で組み直すときは、見出し行のセルと同じように、脚注の文を集め（\reportmdcollectnotes）、
-% 表の本文の最初の行として出す（\reportmdtablenotes）。longtable は見出しを箱にしまうので、見出しに置いた脚注の文は
-% 出力されないため。集めるのは longtable の p 列と同じ \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、
-% 集める先（\reportmd@ftntarget）だけを変える。
+\newbox\reportmdcaptionbox
+% 脚注：キャプションと見出し行の脚注の文は、箱の中や、longtable がしまう見出しの中では出力されないので、集めて
+% （\reportmdcollectnotes）、表の本文の最初の行として出す（\reportmdtablenotes）。集めるのは longtable の p 列と同じ
+% \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、集める先（\reportmd@ftntarget）だけを変える。
 % xltabular（\reportmdxltabular）では、p 列の脚注も含めて tabularx の \TX@ftn に集め、表のあとに番号の順に出す
 \newtoks\reportmd@ftn
 \let\reportmd@ftntarget\reportmd@ftn
+\AtBeginDocument{\let\reportmd@LTftntext\LT@p@ftntext\let\reportmd@bodystretch\baselinestretch}
 \long\def\reportmd@ftntext#1{\begingroup\toks@\expandafter{\the\LT@p@ftn}%
   \global\LT@p@ftn\expandafter{\the\reportmd@ftntarget}\reportmd@LTftntext{#1}%
   \global\reportmd@ftntarget\expandafter{\the\LT@p@ftn}\global\LT@p@ftn\expandafter{\the\toks@}\endgroup}
 \newcommand{\reportmdcollectnotes}{\let\@footnotetext\reportmd@ftntext}
-\newcommand{\reportmdtablenotes}{\noalign{\the\reportmd@ftn\global\reportmd@ftn{}}}
-\newcommand{\reportmdxltabular}{\let\reportmd@ftntarget\TX@ftn\let\LT@p@ftntext\reportmd@ftntext}
+\newif\ifreportmd@trial
+\newcommand{\reportmdtablenotes}{\noalign{\ifreportmd@trial\else\the\reportmd@ftn\global\reportmd@ftn{}\fi}}
+% xltabular：表の前に集めた（上のキャプションの）脚注の文も、\TX@ftn の初めに移す
+\newcommand{\reportmdxltabular}{\let\reportmd@ftntarget\TX@ftn\let\LT@p@ftntext\reportmd@ftntext
+  \global\TX@ftn\expandafter{\the\reportmd@ftn}\global\reportmd@ftn{}}
 % tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
-\patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn\let\reportmdcollectnotes\relax}{}{}
-\newcommand{\reportmdtablecaption}[2]{\gdef\reportmdcaptiontext{\parbox[#1]{\linewidth}{\normalsize\normalfont {{- if .TableCentered}}\centering{{else}}\raggedright{{end}} #2}}%
-  \edef\reportmd@savedcounters{\global\c@footnote\the\c@footnote\relax\ifdefined\c@Hfootnote\global\c@Hfootnote\the\c@Hfootnote\relax\fi}%
-  \sbox{\reportmdcaptionbox}{\reportmdcaptiontext}\reportmd@savedcounters
-  \setlength{\reportmdcaptiongap}{0.5\baselineskip+\lineskip}%
-  \if b#1\gdef\reportmdtablefirstheight{\ht\reportmdcaptionbox}\else\gdef\reportmdtablelastdepth{\dp\reportmdcaptionbox}\fi}
-\newcommand{\reportmdcaptionrow}[1]{\multispan{#1} {{- if .TableCentered}}\hfil\makebox[0pt]{{else}}\makebox[0pt][l]{{end}}{\reportmdcollectnotes\reportmdcaptiontext}\hfil\cr}
-\newcommand{\reportmdcaptiontop}[1]{\reportmdcaptionrow{#1}\noalign{\vskip\reportmdcaptiongap}}
-\newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\reportmdcaptionrow{#1}\reportmdtablenotes}
+\patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn
+  \let\reportmdcollectnotes\relax\reportmd@trialtrue}{}{\reportmd@patchfailed{\string\TX@trial}}
+% 表の中でも、本文の文字の大きさと行送りで組む（\reportmdtablefont の \linespread を戻す）。
+% 箱は、tabularx の試し組みでも使うので、\copy で置く
+\newcommand{\reportmdcaptionbegin}[1]{\if t#1\let\reportmd@capbox\vtop\else\let\reportmd@capbox\vbox\fi
+  \gdef\reportmd@cappos{#1}%
+  \setbox\reportmdcaptionbox\reportmd@capbox\bgroup\hsize\linewidth\@parboxrestore
+  \let\baselinestretch\reportmd@bodystretch\normalsize\normalfont
+  {{- if .TableCentered}}\centering{{else}}\raggedright{{end}}\reportmdcollectnotes\leavevmode\ignorespaces}
+\newcommand{\reportmdcaptionend}{\unskip\par\egroup
+  \if t\reportmd@cappos\xdef\reportmdtablefirstheight{\the\ht\reportmdcaptionbox}\else\xdef\reportmdtablelastdepth{\the\dp\reportmdcaptionbox}\fi}
+\newcommand{\reportmdcaptionplace}{ {{- if .TableCentered}}\hfil\hbox to\z@{\hss\copy\reportmdcaptionbox\hss}{{else}}\rlap{\copy\reportmdcaptionbox}{{end}}\hfil}
+\newcommand{\reportmdcaptiontop}[1]{\multispan{#1}\reportmdcaptionplace\cr\noalign{\vskip\reportmdcaptiongap}}
+% 下のキャプション：\reportmdcaptionbottom{列の数} キャプション \reportmdcaptionbottomend
+\newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\multispan{#1}\reportmdcaptionbegin{b}}
+\newcommand{\reportmdcaptionbottomend}{\reportmdcaptionend\reportmdcaptionplace\cr\reportmdtablenotes}
 \makeatother
 % 縦の罫線（列の間 vrule と、表の左右の端 vside）
 \newcommand{\reportmdvrule}{ {{- if .RuleVertical}}\vrule width {{.RuleVertical}}{{end -}} }

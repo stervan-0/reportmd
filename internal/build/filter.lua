@@ -979,8 +979,9 @@ end
 -- 分割したページの下端には下端の線を引く（\endfoot。\reportmdtablebreakfoot は、行の間の線と重ねるための空き）。
 -- 表の最後の下端の線とキャプションは、\endlastfoot にせず、最後の行と改ページさせずに続ける
 -- （\endlastfoot が \endfoot より高いと、longtable は最後の行と別のページに置くことがあるため）。
--- caption_position が 'top' / 'bottom' なら、\reportmdtablecaption で組んだキャプションを、
--- 最初のページの見出しの上（または表の最後の下）に置く。キャプションは表と別のページにならない。
+-- caption_position が 'top' なら、表の前に組んだキャプション（\reportmdcaptionbegin）を、最初のページの見出しの上に置く。
+-- 'bottom' なら、表の最後の行でキャプションを組む。そのため、表の LaTeX を、キャプションの前と後ろの2つに分けて返す
+-- （'bottom' でなければ、2つめは表の終わりだけ）。キャプションは表と別のページにならない。
 local function latex_longtable(tbl, caption_position)
   local defs = column_defs(tbl)
   if settings.table_width == 'full' then
@@ -1018,11 +1019,36 @@ local function latex_longtable(tbl, caption_position)
   lines[#lines + 1] = '\\reportmdtablenotes' -- 見出し行・上のキャプションの脚注の文（見出しの中では出力されない）
   add(body)
   lines[#lines + 1] = '\\reportmdrulebottom'
+  local after = '\n'
   if caption_position == 'bottom' then
     lines[#lines + 1] = '\\noalign{\\nobreak}\\reportmdcaptionbottom{' .. ncols .. '}'
+    after = '\\reportmdcaptionbottomend\n'
   end
-  lines[#lines + 1] = stretch and '\\end{xltabular}' or '\\end{longtable}'
-  return '{\\reportmdtablestyle\n' .. table.concat(lines, '\n') .. '\\reportmdtableend}'
+  after = after .. (stretch and '\\end{xltabular}' or '\\end{longtable}') .. '\\reportmdtableend}'
+  return '{\\reportmdtablestyle\n' .. table.concat(lines, '\n'), after
+end
+
+-- キャプションを、表の中の行（箱）で組めないか。脚注の中のコードブロック（Verbatim）は、脚注の文を集めると組めない。
+-- 下のキャプションの \verb などは、xltabular（表の全体を命令の引数として読む）の中では組めない。
+-- このときは、分割しない表として、キャプションを本文の段落で組む
+local function caption_needs_plain(caption, position)
+  local found = false
+  pandoc.Inlines(caption):walk({
+    Note = function(note)
+      pandoc.Blocks(note.content):walk({ CodeBlock = function(block)
+        found = true
+        return block
+      end })
+      return note
+    end,
+    RawInline = function(raw)
+      if position == 'bottom' and raw.text:match('\\verb') then
+        found = true
+      end
+      return raw
+    end,
+  })
+  return found
 end
 
 -- longtable にしない表に付ける印（mark_unsplit_tables）
@@ -1080,17 +1106,26 @@ local function latex_table(tbl, caption, position)
   if has_class(tbl, UNSPLIT) then
     return latex_unsplit_table(tbl, caption, position)
   end
-  local blocks = pandoc.List({})
-  if caption ~= nil then
-    local box = pandoc.List({ pandoc.RawInline('latex', '\\reportmdtablecaption{' .. (position == 'bottom' and 't' or 'b') .. '}{') })
-    box:extend(caption)
-    box:insert(pandoc.RawInline('latex', '}'))
-    blocks:insert(pandoc.Plain(box))
-  else
+  if caption ~= nil and caption_needs_plain(caption, position) then
+    return latex_unsplit_table(tbl, caption, position)
+  end
+  if caption == nil then
     position = nil
   end
-  blocks:insert(pandoc.RawBlock('latex', latex_longtable(tbl, position)))
-  return blocks
+  local before, after = latex_longtable(tbl, position)
+  local inlines = pandoc.List({})
+  if position == 'top' then
+    inlines:insert(pandoc.RawInline('latex', '\\reportmdcaptionbegin{t}'))
+    inlines:extend(caption)
+    inlines:insert(pandoc.RawInline('latex', '\\reportmdcaptionend\n' .. before))
+  else
+    inlines:insert(pandoc.RawInline('latex', before))
+  end
+  if position == 'bottom' then
+    inlines:extend(caption)
+  end
+  inlines:insert(pandoc.RawInline('latex', after))
+  return pandoc.List({ pandoc.Plain(inlines) })
 end
 
 -- Pandoc 標準のキャプション（: タイトル）。なければ nil
