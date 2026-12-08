@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -232,6 +234,52 @@ func TestLongTableKeepsHeadingAndCaption(t *testing.T) {
 			}
 		})
 	}
+	// 箇条書きのある（ページに縮む空きがある）ページでも、見出しの直後の表が本文の下端からはみ出さない
+	for lists := 15; lists <= 19; lists++ {
+		t.Run(fmt.Sprintf("箇条書き%d組のあとの見出し", lists), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < lists; i++ {
+				text.WriteString("- 項目\n- 項目 b\n\n本文。\n\n")
+			}
+			text.WriteString("#1 表の節\n\n![t:長い表]\n")
+			rows(&text, 60)
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
+			for i, page := range strings.Split(string(out), "<page ")[1:] {
+				// いちばん下の語（ページ番号）と、その上の本文の間が空いていること
+				var bottoms []float64
+				number := 0.0
+				for _, m := range word.FindAllStringSubmatch(page, -1) {
+					top, _ := strconv.ParseFloat(m[1], 64)
+					bottom, _ := strconv.ParseFloat(m[2], 64)
+					if top > number {
+						number = top
+					}
+					bottoms = append(bottoms, bottom)
+				}
+				lowest := 0.0
+				for _, b := range bottoms {
+					if b < number && b > lowest {
+						lowest = b
+					}
+				}
+				if number-lowest < 12 {
+					t.Errorf("%dページ目：本文が下端からはみ出している（本文の下端 %.1f、ページ番号の上端 %.1f）", i+1, lowest, number)
+				}
+			}
+		})
+	}
 	for n := 38; n <= 41; n++ {
 		t.Run(fmt.Sprintf("下のキャプション・%d行", n), func(t *testing.T) {
 			t.Parallel()
@@ -244,6 +292,26 @@ func TestLongTableKeepsHeadingAndCaption(t *testing.T) {
 				if strings.Contains(page, "下のキャプション") && !strings.Contains(page, fmt.Sprintf("テスト行 %d\n", n)) {
 					t.Errorf("キャプションと表の最後の行が別のページにある:\n%s", page)
 				}
+			}
+		})
+	}
+}
+
+// キャプションのない表が続いても、組版できること
+func TestConsecutiveTables(t *testing.T) {
+	latexReady(t)
+	table := "| a | b |\n|---|---|\n| 1 | 2 |\n"
+	for name, text := range map[string]string{
+		"キャプションなし":    "本文。\n\n" + table + "\n" + table,
+		"上の表だけキャプション": "本文。\n\n![t:表]\n" + table + "\n" + table,
+		"箇条書きの中の引用":   "- " + strings.ReplaceAll(table, "\n", "\n  ") + "\n- > 表\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			os.WriteFile(input, []byte(text), 0o644)
+			if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: config.Default()}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

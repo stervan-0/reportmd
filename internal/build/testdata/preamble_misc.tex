@@ -43,8 +43,12 @@
 \newif\ifreportmdtablenobreak
 \patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{}
 \patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{}
+% \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
+% 使っても入らないように空きを足して、見出しの前で改ページさせる。最初のまとまりが次のページにも入りそうに
+% ない（\reportmdtableroom を超える）ときは、見出しと一緒に送っても収まらないので、longtable のとおり改ページする
 \newcommand{\reportmdtablepush}{\dimen@ii\dimen@\advance\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal
-  \kern\dimen@ii\penalty9999\kern-\dimen@ii}
+  \ifdim\dimen@ii>\reportmdtableroom\vfil\break\else
+    \advance\dimen@ii\pageshrink\advance\dimen@ii\@ne sp\kern\dimen@ii\penalty9999\kern-\dimen@ii\fi}
 \makeatother
 % xltabular は、読み込んだときの \LT@start を使うので、上の変更のあとで読み込む
 \usepackage{xltabular}
@@ -58,12 +62,17 @@
 % キャプションがなければ、深い行のあとと同じく \lineskip にする
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
+% \reportmdtableroom：見出しと一緒に次のページへ送れる、表の最初のまとまりの高さ（本文の高さから、見出しの分として本文の4行を引く。
+% longtable の中では \baselineskip が 0 になるので、ここで求めておく）
 \newcommand{\reportmdtablestyle}{\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+  \edef\reportmdtableroom{\the\dimexpr\textheight-4\baselineskip\relax}%
   \LTleft=\@totalleftmargin\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \ifvmode\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\ifdim\prevdepth>-1000\p@
-    \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
-    \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi
+    \ifdim\reportmdtablefirstheight=\maxdimen\dimen@\lineskip\else % キャプションがない（\maxdimen を引くと、長さの範囲を超える）
+      \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
+      \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi
+    \fi
     \LTpre\dimen@\prevdepth-1000\p@
   \fi\fi
   \reportmdtablefont}

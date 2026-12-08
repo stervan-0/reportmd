@@ -827,10 +827,38 @@ local function multicolumn_spec(col, span, ncols, core)
 end
 
 -- セルの内容を LaTeX にする。段落の区切りは、p 列なら \par、それ以外は空白にする
-local function cell_latex(cell, paragraphs, without_notes)
-  local contents = cell.contents
+-- 脚注を \footnotemark に置き換え、脚注の文（LaTeX）を notes に加える。
+-- longtable の見出し行とキャプションは箱の中で組むため、\footnote の文が出力されない。
+-- 文は、表の本文の最初で \footnotetext として出す（latex_footnotetexts）。
+local function take_notes(contents, notes)
+  return contents:walk({
+    Note = function(note)
+      local tex = pandoc.write(pandoc.Pandoc(note.content), 'latex')
+      notes[#notes + 1] = (tex:gsub('^%s+', ''):gsub('%s+$', ''))
+      return pandoc.RawInline('latex', '\\footnotemark{}')
+    end,
+  })
+end
+
+-- take_notes で集めた脚注の文を、表の中に置く行（\noalign）にする。なければ nil
+local function latex_footnotetexts(notes)
+  if #notes == 0 then
+    return nil
+  end
+  local parts = { '\\noalign{\\addtocounter{footnote}{-' .. #notes .. '}' }
+  for _, tex in ipairs(notes) do
+    parts[#parts + 1] = '\\stepcounter{footnote}\\footnotetext{' .. tex .. '}'
+  end
+  return table.concat(parts) .. '}'
+end
+
+-- セルの中身の LaTeX。without_notes なら脚注を外し、notes（表）があれば脚注を take_notes で置き換える。
+local function cell_latex(cell, paragraphs, without_notes, notes)
+  local contents = pandoc.Blocks(cell.contents)
   if without_notes then
-    contents = pandoc.Blocks(contents):walk({ Note = function() return {} end })
+    contents = contents:walk({ Note = function() return {} end })
+  elseif notes ~= nil then
+    contents = take_notes(contents, notes)
   end
   local tex = pandoc.write(pandoc.Pandoc(contents), 'latex')
   tex = tex:gsub('^%s+', ''):gsub('%s+$', '')
@@ -852,7 +880,7 @@ end
 -- 1行分を「a & b & c \\」にする。
 -- 縦に結合されたセル（row_span）の下の行には、空のセルを補う。
 -- without_notes なら、セルの中の脚注を外す（longtable で、くり返す見出し行の脚注を二重に数えないため）。
-local function render_row(row, defs, pending, is_header, without_notes)
+local function render_row(row, defs, pending, is_header, without_notes, notes)
   local ncols = #defs
   local parts = {}
   local cells = row.cells
@@ -885,7 +913,7 @@ local function render_row(row, defs, pending, is_header, without_notes)
           override = true
         end
         local width = spanned_width(defs, col, span)
-        local text = cell_latex(cell, width ~= nil, without_notes)
+        local text = cell_latex(cell, width ~= nil, without_notes, notes)
         if is_header then
           text = '\\reportmdtablehead{' .. text .. '}'
         end
@@ -902,10 +930,10 @@ local function render_row(row, defs, pending, is_header, without_notes)
 end
 
 -- 表の見出し（上端の線・見出し行・見出しの下の線）の行。
-local function latex_head(tbl, defs, pending, without_notes)
+local function latex_head(tbl, defs, pending, without_notes, notes)
   local head = { '\\reportmdruletop' }
   for _, row in ipairs(tbl.head.rows) do
-    head[#head + 1] = render_row(row, defs, pending, true, without_notes)
+    head[#head + 1] = render_row(row, defs, pending, true, without_notes, notes)
   end
   if #tbl.head.rows > 0 then
     head[#head + 1] = '\\reportmdruleheader'
@@ -960,6 +988,7 @@ local function latex_body(tbl, defs, pending)
 end
 
 -- 表全体を longtable（width が full なら xltabular）の LaTeX にする。
+-- notes は、キャプションから外した脚注の文（take_notes）。見出し行の脚注も加えて、本文の最初で出す。
 -- 1ページに収まらない表は、ページをまたいで分割し、続きのページでも見出しをくり返す
 -- （くり返す見出し行からは、脚注を外す）。
 -- 分割したページの下端には下端の線を引く（\endfoot。\reportmdtablebreakfoot は、行の間の線と重ねるための空き）。
@@ -967,13 +996,13 @@ end
 -- （\endlastfoot が \endfoot より高いと、longtable は最後の行と別のページに置くことがあるため）。
 -- caption_position が 'top' / 'bottom' なら、\reportmdtablecaption で組んだキャプションを、
 -- 最初のページの見出しの上（または表の最後の下）に置く。キャプションは表と別のページにならない。
-local function latex_longtable(tbl, caption_position)
+local function latex_longtable(tbl, caption_position, notes)
   local defs = column_defs(tbl)
   if settings.table_width == 'full' then
     fill_widths(defs)
   end
   local pending = {}
-  local head = latex_head(tbl, defs, pending, false)
+  local head = latex_head(tbl, defs, pending, false, notes)
   local repeated = latex_head(tbl, defs, {}, true)
   local body = latex_body(tbl, defs, pending)
   local ncols = #defs
@@ -1001,6 +1030,7 @@ local function latex_longtable(tbl, caption_position)
   lines[#lines + 1] = '\\reportmdtablebreakfoot\\reportmdrulebottom'
   lines[#lines + 1] = '\\endfoot'
   lines[#lines + 1] = '\\endlastfoot'
+  lines[#lines + 1] = latex_footnotetexts(notes)
   add(body)
   lines[#lines + 1] = '\\reportmdrulebottom'
   if caption_position == 'bottom' then
@@ -1066,15 +1096,16 @@ local function latex_table(tbl, caption, position)
     return latex_unsplit_table(tbl, caption, position)
   end
   local blocks = pandoc.List({})
+  local notes = {}
   if caption ~= nil then
     local box = pandoc.List({ pandoc.RawInline('latex', '\\reportmdtablecaption{' .. (position == 'bottom' and 't' or 'b') .. '}{') })
-    box:extend(caption)
+    box:extend(take_notes(pandoc.Inlines(caption), notes))
     box:insert(pandoc.RawInline('latex', '}'))
     blocks:insert(pandoc.Plain(box))
   else
     position = nil
   end
-  blocks:insert(pandoc.RawBlock('latex', latex_longtable(tbl, position)))
+  blocks:insert(pandoc.RawBlock('latex', latex_longtable(tbl, position, notes)))
   return blocks
 end
 
@@ -1862,14 +1893,19 @@ local function mark_unsplit(tbl)
   return tbl
 end
 
--- 項目（ブロックの並び）の最初の表（![t:...] の見出しのあとの表を含む）に印を付ける
+-- 項目（ブロックの並び）の最初の表（![t:...] の見出しのあとの表を含む）に印を付ける。
+-- 最初のブロックが引用や Div なら、その中の最初の表も、項目の記号の横に出るので印を付ける
 local function mark_first_table(item)
   local first = item[1]
   if first ~= nil and first.t == 'Table' then
     mark_unsplit(first)
-  elseif first ~= nil and first.t == 'Div' and has_class(first, 'reportmd-table-caption')
-      and item[2] ~= nil and item[2].t == 'Table' then
-    mark_unsplit(item[2])
+  elseif first ~= nil and first.t == 'Div' and has_class(first, 'reportmd-table-caption') then
+    if item[2] ~= nil and item[2].t == 'Table' then
+      mark_unsplit(item[2])
+    end
+  elseif first ~= nil and (first.t == 'BlockQuote' or first.t == 'Div') then
+    first.content = mark_first_table(first.content)
+    item[1] = first
   end
   return item
 end
