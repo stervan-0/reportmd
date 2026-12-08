@@ -44,10 +44,15 @@
 \patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{}
 \patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
-% 使っても入らないように空きを足して、見出しの前で改ページさせる。最初のまとまりが次のページにも入りそうに
-% ない（\reportmdtableroom を超える）ときは、見出しと一緒に送っても収まらないので、longtable のとおり改ページする
+% 使っても入らないように空きを足して、見出しの前で改ページさせる。見出し（\reportmd@headstart から今まで。
+% 見出しのあとでページが変わっていれば、ページの初めから）と一緒には次のページにも入らないときは、
+% 送っても収まらないので、longtable のとおり見出しのあとで改ページする
+\newdimen\reportmd@headstart
+\pretocmd{\@startsection}{\par\global\reportmd@headstart\pagetotal}{}{}
 \newcommand{\reportmdtablepush}{\dimen@ii\dimen@\advance\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal
-  \ifdim\dimen@ii>\reportmdtableroom\vfil\break\else
+  \@tempdima\pagetotal\ifdim\pagetotal<\reportmd@headstart\else\advance\@tempdima-\reportmd@headstart\fi
+  \advance\@tempdima\dimen@ii
+  \ifdim\@tempdima>\textheight\vfil\break\else
     \advance\dimen@ii\pageshrink\advance\dimen@ii\@ne sp\kern\dimen@ii\penalty9999\kern-\dimen@ii\fi}
 \makeatother
 % xltabular は、読み込んだときの \LT@start を使うので、上の変更のあとで読み込む
@@ -62,10 +67,7 @@
 % キャプションがなければ、深い行のあとと同じく \lineskip にする
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-% \reportmdtableroom：見出しと一緒に次のページへ送れる、表の最初のまとまりの高さ（本文の高さから、見出しの分として本文の4行を引く。
-% longtable の中では \baselineskip が 0 になるので、ここで求めておく）
-\newcommand{\reportmdtablestyle}{\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
-  \edef\reportmdtableroom{\the\dimexpr\textheight-4\baselineskip\relax}%
+\newcommand{\reportmdtablestyle}{\let\reportmd@LTftntext\LT@p@ftntext\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
   \LTleft=\@totalleftmargin\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \ifvmode\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\ifdim\prevdepth>-1000\p@
@@ -78,7 +80,7 @@
   \reportmdtablefont}
 % 表のあと：見出しの直後の状態（\@nobreak）を終える（center 環境では、中の段落が終えていた）
 \newcommand{\reportmdtableend}{\par\ifvmode\addvspace{\glueexpr\topsep+\partopsep\relax}\prevdepth\reportmdtablelastdepth\relax\fi
-  \global\@nobreakfalse
+  \global\@nobreakfalse\global\reportmd@ftn{}%
   \gdef\reportmdtablefirstheight{\maxdimen}\gdef\reportmdtablelastdepth{1000\p@}}
 % longtable にしない表（脚注の中・表の中・リストの項目の最初の表）は、tabular に組み、キャプションと一緒にこの環境で配置する
 \newenvironment{reportmdtablebox}{\begin{flushleft}}{\end{flushleft}}
@@ -101,11 +103,31 @@
 % キャプションと表の間は、本文の半行ぶんの空き（と \lineskip）にする
 \newsavebox{\reportmdcaptionbox}
 \newlength{\reportmdcaptiongap}
-\newcommand{\reportmdtablecaption}[2]{\sbox{\reportmdcaptionbox}{\parbox[#1]{\linewidth}{\raggedright #2}}\setlength{\reportmdcaptiongap}{0.5\baselineskip+\lineskip}%
+% 表の中の行では、表の文字の大きさ（\reportmdtablefont）でなく、本文の文字で組む。
+% 脚注：表の外で組むのは高さを測るためだけなので、脚注の番号（hyperref の番号も）を元に戻す。
+% 表の中の行で組み直すときは、見出し行のセルと同じように、脚注の文を集め（\reportmdcollectnotes）、
+% 表の本文の最初の行として出す（\reportmdtablenotes）。longtable は見出しを箱にしまうので、見出しに置いた脚注の文は
+% 出力されないため。集めるのは longtable の p 列と同じ \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、
+% 集める先（\reportmd@ftntarget）だけを変える。
+% xltabular（\reportmdxltabular）では、p 列の脚注も含めて tabularx の \TX@ftn に集め、表のあとに番号の順に出す
+\newtoks\reportmd@ftn
+\let\reportmd@ftntarget\reportmd@ftn
+\long\def\reportmd@ftntext#1{\begingroup\toks@\expandafter{\the\LT@p@ftn}%
+  \global\LT@p@ftn\expandafter{\the\reportmd@ftntarget}\reportmd@LTftntext{#1}%
+  \global\reportmd@ftntarget\expandafter{\the\LT@p@ftn}\global\LT@p@ftn\expandafter{\the\toks@}\endgroup}
+\newcommand{\reportmdcollectnotes}{\let\@footnotetext\reportmd@ftntext}
+\newcommand{\reportmdtablenotes}{\noalign{\the\reportmd@ftn\global\reportmd@ftn{}}}
+\newcommand{\reportmdxltabular}{\let\reportmd@ftntarget\TX@ftn\let\LT@p@ftntext\reportmd@ftntext}
+% tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
+\patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn\let\reportmdcollectnotes\relax}{}{}
+\newcommand{\reportmdtablecaption}[2]{\gdef\reportmdcaptiontext{\parbox[#1]{\linewidth}{\normalsize\normalfont\raggedright #2}}%
+  \edef\reportmd@savedcounters{\global\c@footnote\the\c@footnote\relax\ifdefined\c@Hfootnote\global\c@Hfootnote\the\c@Hfootnote\relax\fi}%
+  \sbox{\reportmdcaptionbox}{\reportmdcaptiontext}\reportmd@savedcounters
+  \setlength{\reportmdcaptiongap}{0.5\baselineskip+\lineskip}%
   \if b#1\gdef\reportmdtablefirstheight{\ht\reportmdcaptionbox}\else\gdef\reportmdtablelastdepth{\dp\reportmdcaptionbox}\fi}
-\newcommand{\reportmdcaptionrow}[1]{\multispan{#1}\makebox[0pt][l]{\usebox{\reportmdcaptionbox}}\hfil\cr}
+\newcommand{\reportmdcaptionrow}[1]{\multispan{#1}\makebox[0pt][l]{\reportmdcollectnotes\reportmdcaptiontext}\hfil\cr}
 \newcommand{\reportmdcaptiontop}[1]{\reportmdcaptionrow{#1}\noalign{\vskip\reportmdcaptiongap}}
-\newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\reportmdcaptionrow{#1}}
+\newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\reportmdcaptionrow{#1}\reportmdtablenotes}
 \makeatother
 % 縦の罫線（列の間 vrule と、表の左右の端 vside）
 \newcommand{\reportmdvrule}{}
