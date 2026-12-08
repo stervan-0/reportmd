@@ -41,6 +41,19 @@
 \usepackage{calc}
 \usepackage{tabularx}
 \usepackage{longtable}
+\usepackage{etoolbox}
+\makeatletter
+% 見出しの直後の表は、見出しと別のページにしない。表の前で改ページせず（\nobreak と \penalty\@M。
+% 見出しのあとの \label の書き出しに続く空きでも、改ページできてしまうため）、
+% 表の最初の部分がページに入らなければ、入らない高さの空き（\kern）を一度置いてページを溢れさせ、
+% 見出しの前で改ページさせる（longtable のように \vfil\break すると、見出しだけがページの最後に残る）
+\newif\ifreportmdtablenobreak
+\patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{}
+\patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{}
+\newcommand{\reportmdtablepush}{\dimen@ii\dimen@\advance\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal
+  \kern\dimen@ii\penalty9999\kern-\dimen@ii}
+\makeatother
+% xltabular は、読み込んだときの \LT@start を使うので、上の変更のあとで読み込む
 \usepackage{xltabular}
 \makeatletter
 % 表の文字の書式（文字サイズ・行の高さ・セルの余白）
@@ -52,7 +65,8 @@
 % キャプションがなければ、深い行のあとと同じく \lineskip にする
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
+\newcommand{\reportmdtablestyle}{\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+  \LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \ifvmode\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\ifdim\prevdepth>-1000\p@
     \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
@@ -60,9 +74,11 @@
     \LTpre\dimen@\prevdepth-1000\p@
   \fi\fi
   \reportmdtablefont}
+% 表のあと：見出しの直後の状態（\@nobreak）を終える（center 環境では、中の段落が終えていた）
 \newcommand{\reportmdtableend}{\par\ifvmode\addvspace{\glueexpr\topsep+\partopsep\relax}\prevdepth\reportmdtablelastdepth\relax\fi
+  \global\@nobreakfalse
   \gdef\reportmdtablefirstheight{\maxdimen}\gdef\reportmdtablelastdepth{1000\p@}}
-% 脚注の中の表は、longtable にできないので tabular に組み、キャプションと一緒にこの環境で配置する
+% longtable にしない表（脚注の中・表の中・リストの項目の最初の表）は、tabular に組み、キャプションと一緒にこの環境で配置する
 \newenvironment{reportmdtablebox}{\begin{ {{- if .TableCentered}}center{{else}}flushleft{{end -}} }}{\end{ {{- if .TableCentered}}center{{else}}flushleft{{end -}} }}
 {{- if .TableHeaderBold}}
 % 見出し行の太字。太字の書体がない本文フォント（IPAex明朝など）でも太く見えるよう、疑似太字を使う

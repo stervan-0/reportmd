@@ -186,3 +186,65 @@ func TestLongTableSplitsAcrossPages(t *testing.T) {
 		})
 	}
 }
+
+// 長い表の前の見出しと、表の下のキャプションが、表と別のページにならないこと。
+// ページの区切りの近くになるように、表の前の段落の数や表の行の数を変えて調べる。
+func TestLongTableKeepsHeadingAndCaption(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	build := func(t *testing.T, text string, cfg *config.Config) []string {
+		dir := t.TempDir()
+		input := filepath.Join(dir, "test.reportmd")
+		output := filepath.Join(dir, "test.pdf")
+		os.WriteFile(input, []byte(text), 0o644)
+		if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("pdftotext", "-layout", output, "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(string(out), "\f")
+	}
+	rows := func(text *strings.Builder, n int) {
+		text.WriteString("| 番号 | 内容 |\n| --- | --- |\n")
+		for i := 1; i <= n; i++ {
+			fmt.Fprintf(text, "| %d | テスト行 %d |\n", i, i)
+		}
+		text.WriteString("\n表のあとの段落。\n")
+	}
+
+	for paragraphs := 31; paragraphs <= 35; paragraphs++ {
+		t.Run(fmt.Sprintf("見出しの前に段落%d個", paragraphs), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 1; i <= paragraphs; i++ {
+				fmt.Fprintf(&text, "段落%d。\n\n", i)
+			}
+			text.WriteString("#1 表の節\n\n")
+			rows(&text, 60)
+			for _, page := range build(t, text.String(), config.Default()) {
+				if strings.Contains(page, "表の節") && !strings.Contains(page, "テスト行 1\n") {
+					t.Errorf("見出しと表の最初の行が別のページにある:\n%s", page)
+				}
+			}
+		})
+	}
+	for n := 38; n <= 41; n++ {
+		t.Run(fmt.Sprintf("下のキャプション・%d行", n), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			text.WriteString("本文の段落。\n\n![t:下のキャプション]\n")
+			rows(&text, n)
+			cfg := config.Default()
+			cfg.Caption.TablePosition = "bottom"
+			for _, page := range build(t, text.String(), cfg) {
+				if strings.Contains(page, "下のキャプション") && !strings.Contains(page, fmt.Sprintf("テスト行 %d\n", n)) {
+					t.Errorf("キャプションと表の最後の行が別のページにある:\n%s", page)
+				}
+			}
+		})
+	}
+}
