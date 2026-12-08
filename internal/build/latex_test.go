@@ -1,6 +1,7 @@
 package build
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,5 +135,54 @@ func TestLaTeXErrorFromLog(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "report.pdf")); err == nil {
 		t.Error("失敗したのに PDF を書いた")
+	}
+}
+
+// 1ページに収まらない表は、ページをまたいで分割する（行が消えない・白紙のページができない）。
+// 続きのページでも、見出し行をくり返す。
+func TestLongTableSplitsAcrossPages(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	var text strings.Builder
+	text.WriteString("あいうえお。テストの段落です。\n\n#1 テスト\n\n![t:長い表]\n| 番号 | 内容 |\n| --- | --- |\n")
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&text, "| %d | テスト行 %d |\n", i, i)
+	}
+	text.WriteString("\n表のあとの段落。\n")
+
+	for name, rules := range map[string]map[string]any{"三線表": nil, "行の間の線あり": {"rows": "0.4pt"}} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			cfg := config.Default()
+			for k, v := range rules {
+				cfg.Table.Rules[k] = v
+			}
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-layout", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := strings.Split(string(out), "\f")
+			if n := strings.Count(string(out), "テスト行"); n != 60 {
+				t.Errorf("表の行の数: %d", n)
+			}
+			// 1ページ目に、本文・キャプション・表の最初の行がある（表の前に白紙のページができない）
+			for _, want := range []string{"テストの段落", "長い表", "テスト行 1\n"} {
+				if !strings.Contains(pages[0], want) {
+					t.Errorf("1ページ目に %q がない", want)
+				}
+			}
+			// 2ページ目は、見出し行から始まり、最後の行と表のあとの段落がある
+			if len(pages) < 2 || !strings.HasPrefix(strings.TrimSpace(pages[1]), "番号") || !strings.Contains(pages[1], "テスト行 60") || !strings.Contains(pages[1], "表のあとの段落") {
+				t.Errorf("2ページ目:\n%s", pages[min(1, len(pages)-1)])
+			}
+		})
 	}
 }

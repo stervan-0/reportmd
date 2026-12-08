@@ -35,12 +35,35 @@
 \renewcommand{\ {{- .Name -}} }{\@startsection{ {{- .Name -}} }{ {{- .Level -}} }{ {{- .Indent -}} pt}{ {{- $.HeadingBefore -}} pt}{ {{- $.HeadingAfter -}} pt}{\reportmdheading{ {{- .Size -}} pt}{ {{- .Leading -}} pt}{{if .Rule}}\reportmdheadingrule{ {{- .RuleGap -}} pt}{ {{- .Rule -}} pt}{{end}}}}
 {{- end}}
 \makeatother
-% --- 表（filter.lua が tabular に組み、ここで定義した命令で書式を決める） ---
+% --- 表（filter.lua が longtable に組み、ここで定義した命令で書式を決める） ---
+% 1ページに収まらない表は、ページをまたいで分割し、続きのページでも見出しをくり返す。
 \usepackage{array}
 \usepackage{calc}
 \usepackage{tabularx}
-\newenvironment{reportmdtablebox}{\begin{ {{- .TablePositionEnv -}} }}{\end{ {{- .TablePositionEnv -}} }}
-\newcommand{\reportmdtablestyle}{\linespread{1}\fontsize{ {{- .TableFontSize -}} pt}{ {{- .TableBaseline -}} pt}\selectfont\setlength{\tabcolsep}{ {{- .TableCellPadding -}} }\renewcommand{\arraystretch}{ {{- .TableRowSpacing -}} }}
+\usepackage{longtable}
+\usepackage{xltabular}
+\makeatletter
+% 表の文字の書式（文字サイズ・行の高さ・セルの余白）
+\newcommand{\reportmdtablefont}{\linespread{1}\fontsize{ {{- .TableFontSize -}} pt}{ {{- .TableBaseline -}} pt}\selectfont\setlength{\tabcolsep}{ {{- .TableCellPadding -}} }\renewcommand{\arraystretch}{ {{- .TableRowSpacing -}} }}
+% 表の配置（中央・左）。引用・箇条書きの中では、その字下げの内側に置く。
+% 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
+% 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
+% 表のあと（\reportmdtableend）は、次の行との行送りを、表の最後の行（下のキャプション）の深さから測る。
+% キャプションがなければ、深い行のあとと同じく \lineskip にする
+\newcommand{\reportmdtablefirstheight}{\maxdimen}
+\newcommand{\reportmdtablelastdepth}{1000\p@}
+\newcommand{\reportmdtablestyle}{\LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
+  \LTpre\z@\LTpost\z@
+  \ifvmode\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\ifdim\prevdepth>-1000\p@
+    \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
+    \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi
+    \LTpre\dimen@\prevdepth-1000\p@
+  \fi\fi
+  \reportmdtablefont}
+\newcommand{\reportmdtableend}{\par\ifvmode\addvspace{\glueexpr\topsep+\partopsep\relax}\prevdepth\reportmdtablelastdepth\relax\fi
+  \gdef\reportmdtablefirstheight{\maxdimen}\gdef\reportmdtablelastdepth{1000\p@}}
+% 脚注の中の表は、longtable にできないので tabular に組み、キャプションと一緒にこの環境で配置する
+\newenvironment{reportmdtablebox}{\begin{ {{- if .TableCentered}}center{{else}}flushleft{{end -}} }}{\end{ {{- if .TableCentered}}center{{else}}flushleft{{end -}} }}
 {{- if .TableHeaderBold}}
 % 見出し行の太字。太字の書体がない本文フォント（IPAex明朝など）でも太く見えるよう、疑似太字を使う
 \newfontfamily\reportmdtableheadlatin{ {{- .FontMain -}} }[AutoFakeBold=2.5]
@@ -49,10 +72,26 @@
 {{- else}}
 \newcommand{\reportmdtablehead}[1]{#1}
 {{- end}}
-% 横の罫線（使わない線は、空の命令にする）
+% 横の罫線（#1：太さ）。longtable の中では、表の幅の行として描く（\noalign の線は、ページの幅いっぱいになるため）
+\newcommand{\reportmdhrule}[1]{\ifx\hline\LT@hline\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+  {\multispan\LT@cols\unskip\leaders\hrule height #1\hfill\cr}{\noalign{\hrule height #1}}}
+% 使わない線は、空の命令にする。行の間の線の前では改ページしない（改ページは線のあと）
 {{- range .HorizontalRules}}
-\newcommand{\reportmdrule{{.Name}}}{ {{- if .Width}}\noalign{\hrule height {{.Width}}}{{end -}} }
+\newcommand{\reportmdrule{{.Name}}}{ {{- if .Width}}{{if eq .Name "rows"}}\noalign{\nobreak}{{end}}\reportmdhrule{ {{- .Width -}} }{{end -}} }
 {{- end}}
+% 分割したページの下端の線を、行の間の線に重ねる
+\newcommand{\reportmdtablebreakfoot}{ {{- if .TableRowsRule}}\noalign{\vskip-{{.TableRowsRule}}}{{end -}} }
+% 表のキャプション（#1：b なら表の上、t なら表の下。#2：キャプション）。
+% 表の外で、本文の書式で組んでおき、表の中の行（\reportmdcaptiontop・\reportmdcaptionbottom。#1：列の数）に置く。
+% キャプションと表の間は、本文の半行ぶんの空き（と \lineskip）にする
+\newsavebox{\reportmdcaptionbox}
+\newlength{\reportmdcaptiongap}
+\newcommand{\reportmdtablecaption}[2]{\sbox{\reportmdcaptionbox}{\parbox[#1]{\linewidth}{ {{- if .TableCentered}}\centering{{else}}\raggedright{{end}} #2}}\setlength{\reportmdcaptiongap}{0.5\baselineskip+\lineskip}%
+  \if b#1\gdef\reportmdtablefirstheight{\ht\reportmdcaptionbox}\else\gdef\reportmdtablelastdepth{\dp\reportmdcaptionbox}\fi}
+\newcommand{\reportmdcaptionrow}[1]{\multispan{#1} {{- if .TableCentered}}\hfil\makebox[0pt]{\usebox{\reportmdcaptionbox}}{{else}}\makebox[0pt][l]{\usebox{\reportmdcaptionbox}}{{end}}\hfil\cr}
+\newcommand{\reportmdcaptiontop}[1]{\reportmdcaptionrow{#1}\noalign{\vskip\reportmdcaptiongap}}
+\newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\reportmdcaptionrow{#1}}
+\makeatother
 % 縦の罫線（列の間 vrule と、表の左右の端 vside）
 \newcommand{\reportmdvrule}{ {{- if .RuleVertical}}\vrule width {{.RuleVertical}}{{end -}} }
 \newcommand{\reportmdvside}{ {{- if .RuleSides}}\vrule width {{.RuleSides}}{{end -}} }
