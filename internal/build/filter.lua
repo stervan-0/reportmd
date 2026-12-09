@@ -1965,8 +1965,9 @@ end
 -- longtable は段落を始めないので、項目の記号を表の横に出せない（記号の箱が残る）。そのため、
 -- 確実に段落を始める（項目の記号を使い切る）ブロックより前にある表を、すべて最初の表とみなす。
 -- 図（浮動体）・生のブロック・見える文字のない段落などは、段落を始めないことがあるので飛ばす。
--- 引用や Div の中も同じように調べる。2つ目の値は、項目の記号を使い切ったか
-local function mark_leading_table(item)
+-- 引用や Div の中も同じように調べる。2つ目の値は、項目の記号を使い切ったか。
+-- nested は、項目そのものではなく、その中の引用や Div のブロックの並びのとき
+local function mark_leading_table(item, nested)
   for i, block in ipairs(item) do
     if block.t == 'Table' then
       mark_unsplit(block)
@@ -1977,7 +1978,7 @@ local function mark_leading_table(item)
       end
       return item, true
     elseif block.t == 'BlockQuote' or block.t == 'Div' then
-      local content, used = mark_leading_table(block.content)
+      local content, used = mark_leading_table(block.content, true)
       block.content = content
       item[i] = block
       -- クラスの付いた Div は、変換のあと浮動体などになることがあるので、使い切ったとはみなさない
@@ -1985,6 +1986,14 @@ local function mark_leading_table(item)
         return item, true
       end
     elseif (block.t == 'Para' or block.t == 'Plain') and has_visible_text(block.content) then
+      return item, true
+    elseif block.t == 'Header' and block.level >= 4 then
+      -- \paragraph・\subparagraph（後ろの段落の行頭に置く見出し）は、\everypar を置き換えるので、
+      -- 項目の記号がまだ出ていないと、記号が消え、次の \item で LaTeX のエラーになる。
+      -- 見出しの前で、記号がまだ出ていなければ記号の行を出す（項目の最初の見出しは、Pandoc が \item ~ で出す）
+      if nested or i > 1 then
+        table.insert(item, i, pandoc.RawBlock('latex', '\\reportmdflushlabel'))
+      end
       return item, true
     elseif block.t == 'Header' or block.t == 'BulletList' or block.t == 'OrderedList'
         or block.t == 'DefinitionList' or block.t == 'LineBlock' or block.t == 'HorizontalRule' then

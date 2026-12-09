@@ -821,3 +821,33 @@ func TestLongTableAfterHeadingMatchesTabular(t *testing.T) {
 		}
 	}
 }
+
+// 項目の最初が図や生の LaTeX で、次が段落の見出し（####・#####）でも、項目の記号が出て、
+// 次の項目で LaTeX のエラーにならない（見出しの後が表でも同じ）
+func TestRunInHeadingAfterFigureInItem(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	text := "31. ![図](a.png)\n\n    #### 見出し\n\n    文。\n\n" +
+		"32. `\\label{x}`{=latex}\n\n    ##### 見出し\n\n    | 列 | B |\n    |---|---|\n    | 1 | 2 |\n\n" +
+		"33. > ![図](a.png)\n    >\n    > #### 見出し\n    >\n    > 文。\n\n34. 次。\n"
+	os.WriteFile(input, []byte(text), 0o644)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+	os.WriteFile(filepath.Join(dir, "a.png"), png, 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"31.", "32.", "33.", "34."} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("%q が出ていない:\n%s", want, out)
+		}
+	}
+}

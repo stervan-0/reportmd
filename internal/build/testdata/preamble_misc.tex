@@ -49,6 +49,8 @@
 % 記号の箱は \hss\llap{...} のように幅が 0 のことがあるので、高さ・深さ・幅のどれかがあれば中身があるとみなす
 \def\reportmd@checklabel{\ifdim\ht\@tempboxa>\z@\global\reportmd@labeltrue\fi
   \ifdim\dp\@tempboxa>\z@\global\reportmd@labeltrue\fi\ifdim\wd\@tempboxa>\z@\global\reportmd@labeltrue\fi}
+% \paragraph などの前（filter.lua）：項目の記号がまだ出ていなければ、記号の行を出す（Pandoc の \item ~ と同じ）
+\newcommand{\reportmdflushlabel}{\if@inlabel\indent\par\fi}
 \newcommand{\reportmd@flushlabel}{\if@inlabel\ifreportmd@label\indent\par\fi\fi}
 % 変更できなかった（longtable などの版が変わった）ときは、警告を出す（表は longtable のとおりに組まれる）
 \def\reportmd@patchfailed#1{\GenericWarning{}{reportmd Warning: #1 を変更できませんでした（表の改ページの調整が効きません）}}
