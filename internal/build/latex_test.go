@@ -524,7 +524,7 @@ func TestTableCaptionLineSpacing(t *testing.T) {
 	}
 }
 
-// キャプションに \verb や、脚注の中のコードブロックがあっても組版できる
+// キャプションに \verb・\Verb や、脚注の中のコードブロックがあっても組版できる
 func TestTableCaptionVerbatim(t *testing.T) {
 	latexReady(t)
 	if _, err := exec.LookPath("pdftotext"); err != nil {
@@ -533,6 +533,7 @@ func TestTableCaptionVerbatim(t *testing.T) {
 	texts := map[string]string{
 		"脚注のコードブロック": "![t:キャプション[^c]]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n\n[^c]: コードの脚注。\n\n    ```\n    a_b#c % x\n    ```\n",
 		"verb":       "![t:生の `\\verb|a#b%|`{=latex} を含む]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n",
+		"Verb":       "![t:生の `\\Verb|a#b%|`{=latex} を含む]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n",
 	}
 	for name, text := range texts {
 		for _, position := range []string{"top", "bottom"} {
@@ -634,6 +635,48 @@ func TestTablePatchesApply(t *testing.T) {
 		}
 		if strings.Contains(string(log), "reportmd Warning") {
 			t.Errorf("変更が当たっていない（%s）", name)
+		}
+	}
+}
+
+// 見出しの直後の表の前には、段落の前と同じく空きを足さない（center 環境で組んでいたときと同じ）。
+// 上のキャプションは、見出しの直後の段落と同じ高さに置く
+func TestTableAfterHeadingGap(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	cases := map[string]string{"見出し1つ": "# 見出し\n\n", "見出し2つ": "# 見出し\n\n## 小見出し\n\n"}
+	for name, headings := range cases {
+		for _, width := range []string{"auto", "full"} {
+			t.Run(name+"・"+width, func(t *testing.T) {
+				t.Parallel()
+				top := func(text string) float64 {
+					dir := t.TempDir()
+					input := filepath.Join(dir, "test.reportmd")
+					output := filepath.Join(dir, "test.pdf")
+					os.WriteFile(input, []byte(headings+text), 0o644)
+					cfg := config.Default()
+					cfg.Table.Width = width
+					if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+						t.Fatal(err)
+					}
+					out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					m := regexp.MustCompile(`yMin="([\d.]+)"[^>]*>キャプション<`).FindStringSubmatch(string(out))
+					if m == nil {
+						t.Fatalf("キャプションがない:\n%s", out)
+					}
+					y, _ := strconv.ParseFloat(m[1], 64)
+					return y
+				}
+				para, caption := top("キャプション\n"), top("![t:キャプション]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n")
+				if caption < para-0.5 || caption > para+0.5 {
+					t.Errorf("見出しの後の上端：段落 %.1f、キャプション %.1f", para, caption)
+				}
+			})
 		}
 	}
 }

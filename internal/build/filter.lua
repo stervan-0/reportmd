@@ -1028,6 +1028,19 @@ local function latex_longtable(tbl, caption_position)
   return '{\\reportmdtablestyle\n' .. table.concat(lines, '\n'), after
 end
 
+-- 文字をそのまま読む命令（\verb・fancyvrb の \Verb・\lstinline など）。命令の引数の中では使えない
+local VERBATIM_COMMANDS = { 'verb', 'lstinline', 'mintinline', 'path' }
+
+local function verbatim_command(text)
+  local lower = text:lower()
+  for _, name in ipairs(VERBATIM_COMMANDS) do
+    if lower:find('\\' .. name .. '%f[^%a]') then
+      return true
+    end
+  end
+  return false
+end
+
 -- キャプションを、表の中の行（箱）で組めないか。脚注の中のコードブロック（Verbatim）は、脚注の文を集めると組めない。
 -- 下のキャプションの \verb などは、xltabular（表の全体を命令の引数として読む）の中では組めない。
 -- このときは、分割しない表として、キャプションを本文の段落で組む
@@ -1042,7 +1055,7 @@ local function caption_needs_plain(caption, position)
       return note
     end,
     RawInline = function(raw)
-      if position == 'bottom' and raw.text:match('\\verb') then
+      if position == 'bottom' and verbatim_command(raw.text) then
         found = true
       end
       return raw

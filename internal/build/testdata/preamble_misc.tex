@@ -67,6 +67,7 @@
 % 表の配置（中央・左）。引用・箇条書きの中では、その字下げの内側に置く。
 % 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
 % 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
+% ただし見出しの直後（\@nobreak）では、前の空きを入れない（center 環境の \@nbitem と同じ）。
 % 表のあと（\reportmdtableend）は、次の行との行送りを、表の最後の行（下のキャプション）の深さから測る。
 % キャプションがなければ、深い行のあとと同じく \lineskip にする
 \newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さから求める）
@@ -75,7 +76,7 @@
 \newcommand{\reportmdtablestyle}{\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
   \LTleft=\@totalleftmargin\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
-  \ifvmode\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\ifdim\prevdepth>-1000\p@
+  \ifvmode\if@nobreak\else\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\fi\ifdim\prevdepth>-1000\p@
     \ifdim\reportmdtablefirstheight=\maxdimen\dimen@\lineskip\else % キャプションがない（\maxdimen を引くと、長さの範囲を超える）
       \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
       \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi
