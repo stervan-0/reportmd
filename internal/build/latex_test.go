@@ -680,3 +680,54 @@ func TestTableAfterHeadingGap(t *testing.T) {
 		}
 	}
 }
+
+// 引用の最初の表は、引用の外の表と同じ位置に組む（center 環境で組んでいたときと同じ。
+// 前後の空きを二重に入れず、引用の終わりに空の行を作らない）
+func TestTableFirstInQuote(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			positions := func(text string) string {
+				dir := t.TempDir()
+				input := filepath.Join(dir, "test.reportmd")
+				output := filepath.Join(dir, "test.pdf")
+				os.WriteFile(input, []byte(text), 0o644)
+				cfg := config.Default()
+				cfg.Table.Width = width
+				if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var tops []string
+				for _, m := range regexp.MustCompile(`yMin="([\d.]+)"[^>]*>(前。|列|2|後。|キャプション)<`).FindAllStringSubmatch(string(out), -1) {
+					top, _ := strconv.ParseFloat(m[1], 64)
+					tops = append(tops, fmt.Sprintf("%s:%.1f", m[2], top))
+				}
+				return strings.Join(tops, " ")
+			}
+			outside := positions("前。\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n\n後。\n")
+			inside := positions("前。\n\n> | 列 | B |\n> |---|---|\n> | 1 | 2 |\n\n後。\n")
+			if inside != outside {
+				t.Errorf("引用の外：%s\n引用の中：%s", outside, inside)
+			}
+			// キャプションと表の間は、引用の中では段落の間の空き（\parskip。約 4pt）だけ広い
+			gap := func(text string) float64 {
+				var caption, row float64
+				fmt.Sscanf(regexp.MustCompile(`キャプション:[\d.]+`).FindString(positions(text)), "キャプション:%g", &caption)
+				fmt.Sscanf(regexp.MustCompile(`列:[\d.]+`).FindString(positions(text)), "列:%g", &row)
+				return row - caption
+			}
+			table := "| 列 | B |\n|---|---|\n| 1 | 2 |\n\n: キャプション\n"
+			if d := gap("> "+strings.ReplaceAll(table, "\n", "\n> ")) - gap(table); d < 3 || d > 5 {
+				t.Errorf("引用の中のキャプションと表の間が、外より %.1fpt 広い（約 4pt のはず）", d)
+			}
+		})
+	}
+}

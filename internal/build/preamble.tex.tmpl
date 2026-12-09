@@ -48,6 +48,7 @@
 % 表の最初の部分がページに入らなければ、入らない高さの空き（\kern）を一度置いてページを溢れさせ、
 % 見出しの前で改ページさせる（longtable のように \vfil\break すると、見出しだけがページの最後に残る）
 \newif\ifreportmdtablenobreak
+\newif\ifreportmd@inlabel
 % 変更できなかった（longtable などの版が変わった）ときは、警告を出す（表は longtable のとおりに組まれる）
 \def\reportmd@patchfailed#1{\GenericWarning{}{reportmd Warning: #1 を変更できませんでした（表の改ページの調整が効きません）}}
 \patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{\reportmd@patchfailed{\string\LT@start}}
@@ -75,15 +76,18 @@
 % 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
 % 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
 % ただし見出しの直後（\@nobreak）では、前の空きを入れない（center 環境の \@nbitem と同じ）。
+% 引用の最初の表（\item の直後。\@inlabel）は、前後の空きを入れず（前は、center 環境の中の段落の \parskip だけ）、
+% \item の状態を終える（center 環境の \@noparlist・\@donoparitem と同じ）。
 % 表のあと（\reportmdtableend）は、次の行との行送りを、表の最後の行（下のキャプション）の深さから測る。
 % キャプションがなければ、深い行のあとと同じく \lineskip にする
-\newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さから求める）
+\newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さと段落の間の空きから求める。引用の中では \parskip が 0 でない）
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+\newcommand{\reportmdtablestyle}{\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
   \LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
-  \ifvmode\if@nobreak\else\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\fi\ifdim\prevdepth>-1000\p@
+  \if@inlabel\reportmd@inlabeltrue\global\@inlabelfalse\global\@newlistfalse\global\setbox\@labels\box\voidb@x\else\reportmd@inlabelfalse\fi
+  \ifvmode\ifreportmd@inlabel\vskip\parskip\else\if@nobreak\else\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\fi\fi\ifdim\prevdepth>-1000\p@
     \ifdim\reportmdtablefirstheight=\maxdimen\dimen@\lineskip\else % キャプションがない（\maxdimen を引くと、長さの範囲を超える）
       \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
       \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi
@@ -92,7 +96,7 @@
   \fi\fi
   \reportmdtablefont}
 % 表のあと：見出しの直後の状態（\@nobreak）を終える（center 環境では、中の段落が終えていた）
-\newcommand{\reportmdtableend}{\par\ifvmode\addvspace{\glueexpr\topsep+\partopsep\relax}\prevdepth\reportmdtablelastdepth\relax\fi
+\newcommand{\reportmdtableend}{\par\ifvmode\ifreportmd@inlabel\else\addvspace{\glueexpr\topsep+\partopsep\relax}\fi\prevdepth\reportmdtablelastdepth\relax\fi
   \global\@nobreakfalse\global\reportmd@ftn{}%
   \gdef\reportmdtablefirstheight{\maxdimen}\gdef\reportmdtablelastdepth{1000\p@}}
 % longtable にしない表（脚注の中・表の中・リストの項目の最初の表）は、tabular に組み、キャプションと一緒にこの環境で配置する

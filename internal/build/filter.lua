@@ -1042,7 +1042,8 @@ local function verbatim_command(text)
 end
 
 -- キャプションを、表の中の行（箱）で組めないか。脚注の中のコードブロック（Verbatim）は、脚注の文を集めると組めない。
--- 下のキャプションの \verb などは、xltabular（表の全体を命令の引数として読む）の中では組めない。
+-- 下のキャプションの \verb などは、xltabular（表の全体を命令の引数として読む）の中では組めない
+-- （width full の言語名付きの文中のコードも、空白が詰まる）。
 -- このときは、分割しない表として、キャプションを本文の段落で組む
 local function caption_needs_plain(caption, position)
   local found = false
@@ -1059,6 +1060,14 @@ local function caption_needs_plain(caption, position)
         found = true
       end
       return raw
+    end,
+    -- 言語名付きの文中のコードは、Pandoc が \VERB（文字をそのまま読む命令）にする。xltabular の中では、
+    -- 続いた空白が1つに詰まる
+    Code = function(code)
+      if position == 'bottom' and settings.table_width == 'full' and #code.classes > 0 then
+        found = true
+      end
+      return code
     end,
   })
   return found
