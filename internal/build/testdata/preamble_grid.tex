@@ -77,7 +77,9 @@
 % 表の配置（中央・左）。引用・箇条書きの中では、その字下げの内側に置く。
 % 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
 % 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
-% ただし見出しの直後（\@nobreak）では、前の空きを入れない（center 環境の \@nbitem と同じ）。
+% ただし見出しの直後（\@nobreak）では、段落の間の空き（\parskip。引用・箇条書きの中では 0 でない）だけを入れる（center 環境の \@nbitem と、その中の段落と同じ）。
+% run-in の見出し（\paragraph など。\@noskipsec）の直後では、先に見出しを1つの段落として組み、\partopsep は入れない
+% （center 環境の \@trivlist と同じ。longtable は空きを決めたあとで見出しを組むので、見出しと表が詰まる）。
 % 引用の最初の表（\item の直後。\@inlabel）は、前後の空きを入れず（前は、center 環境の中の段落の \parskip だけ）、
 % \item の状態を終える（center 環境の \@noparlist・\@donoparitem と同じ）。
 % 表のあと（\reportmdtableend）は、次の行との行送りを、表の最後の行（下のキャプション）の深さから測る。
@@ -85,11 +87,11 @@
 \newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さと段落の間の空きから求める。引用の中では \parskip が 0 でない）
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+\newcommand{\reportmdtablestyle}{\if@noskipsec\leavevmode\unskip\par\partopsep\z@\fi\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
   \LTleft=\@totalleftmargin plus 1fill\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \if@inlabel\reportmd@inlabeltrue\global\@inlabelfalse\global\@newlistfalse\global\setbox\@labels\box\voidb@x\else\reportmd@inlabelfalse\fi
-  \ifvmode\ifreportmd@inlabel\vskip\parskip\else\if@nobreak\else\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\fi\fi\ifdim\prevdepth>-1000\p@
+  \ifvmode\ifreportmd@inlabel\vskip\parskip\else\if@nobreak\vskip\parskip\else\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\fi\fi\ifdim\prevdepth>-1000\p@
     \ifdim\reportmdtablefirstheight=\maxdimen\dimen@\lineskip\else % キャプションがない（\maxdimen を引くと、長さの範囲を超える）
       \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
       \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi

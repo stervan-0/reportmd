@@ -767,3 +767,57 @@ func TestTableAfterRawBlockInItem(t *testing.T) {
 		}
 	}
 }
+
+// 見出しの直後の分割する表は、分割しない表（tabular。center 環境で組む）と同じ位置に組む。
+//   - run-in の見出し（#### 以降。\paragraph）の直後（longtable は空きを決めたあとで見出しを組むので、詰まっていた）
+//   - 引用・箇条書きの中の見出しの直後（段落の間の空き \parskip が 0 でない）
+//
+// 分割しない表は、キャプションの脚注にコードブロックを置いて作る
+func TestLongTableAfterHeadingMatchesTabular(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	table := "| 列 | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n: キャプション[^n]\n"
+	cases := map[string]struct{ before, prefix string }{
+		"見出し4":       {"#### 見出し\n\n", ""},
+		"見出し5":       {"##### 見出し\n\n", ""},
+		"項目の見出し4":    {"- #### 見出し\n\n", "  "},
+		"項目の中の見出し":   {"- # 見出し\n\n", "  "},
+		"項目の文の後の見出し": {"- 文\n\n  # 見出し\n\n", "  "},
+		"引用の中の見出し":   {"> # 見出し\n>\n", "> "},
+	}
+	for name, c := range cases {
+		for _, width := range []string{"auto", "full"} {
+			t.Run(name+"・"+width, func(t *testing.T) {
+				t.Parallel()
+				positions := func(note string) string {
+					dir := t.TempDir()
+					input := filepath.Join(dir, "test.reportmd")
+					output := filepath.Join(dir, "test.pdf")
+					body := strings.TrimSuffix(strings.ReplaceAll(table, "\n", "\n"+c.prefix), c.prefix)
+					os.WriteFile(input, []byte("前。\n\n"+c.before+c.prefix+body+"\n後。\n\n[^n]: 注\n\n"+note), 0o644)
+					cfg := config.Default()
+					cfg.Table.Width = width
+					if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+						t.Fatal(err)
+					}
+					out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					var tops []string
+					for _, m := range regexp.MustCompile(`yMin="([\d.]+)"[^>]*>(見出し|列|3|後。)<`).FindAllStringSubmatch(string(out), -1) {
+						top, _ := strconv.ParseFloat(m[1], 64)
+						tops = append(tops, fmt.Sprintf("%s:%.1f", m[2], top))
+					}
+					return strings.Join(tops, " ")
+				}
+				split, unsplit := positions(""), positions("    ```\n    x\n    ```\n")
+				if split != unsplit {
+					t.Errorf("分割する表：%s\n分割しない表：%s", split, unsplit)
+				}
+			})
+		}
+	}
+}
