@@ -70,7 +70,10 @@
 % 使えば表の全体がこのページに入るなら、改ページせず、縮みしろも残す（tabular で組んでいたときと同じく、
 % ページを少し詰めれば入る表を次のページに送らない）。表はこのページで終わるので、表の途中の改ページ
 % （\LT@output。ページの下を \vss にして組むので、縮みしろを使うとはみ出す）は起きない。
-% ページをまたぐ表は、longtable のとおり縮みしろを使わない
+% 表の脚（\LT@foot）は、longtable がこのあと \pagegoal から引くので、判定にも足す。表の最後の行の深さは、このページは
+% 表の前の \maxdepth で組むので、それを超える分だけ足す（判定と、実際に分割するかどうかを一致させる）。
+% 2つ以上のまとまりに分かれる表は、ここでは縮みしろを残さない（ページの中で終われば、longtable が
+% 最後にページを組み直すときに縮みしろが戻ることはある）
 \newif\ifreportmd@lastchunk
 \newif\ifreportmd@keepshrink
 \patchcmd{\endlongtable}{\LT@echunk\LT@start}{\LT@echunk\reportmd@lastchunktrue\LT@start}{}{\reportmd@patchfailed{\string\endlongtable}}
@@ -79,13 +82,20 @@
     \@tempdima\pagetotal
     \advance\@tempdima\ht\ifvoid\LT@firsthead\LT@head\else\LT@firsthead\fi
     \advance\@tempdima\dp\ifvoid\LT@firsthead\LT@head\else\LT@firsthead\fi
-    \advance\@tempdima\ht\z@\advance\@tempdima\dp\z@
+    \advance\@tempdima\ht\z@\ifdim\dp\z@>\maxdepth\advance\@tempdima\dp\z@\advance\@tempdima-\maxdepth\fi
     \advance\@tempdima\ht\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi
+    \advance\@tempdima\ht\LT@foot
     \advance\@tempdima-\pagegoal
     \ifdim\@tempdima>\pageshrink\else\reportmd@keepshrinktrue\dimen@\z@\fi
   \fi}
 \patchcmd{\LT@start}{\ifdim \dimen@>\z@}{\reportmd@fitshrink\ifdim \dimen@>\z@}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\LT@start}{\ifdim\pageshrink>\z@\pageshrink\z@\fi}{\ifreportmd@keepshrink\else\ifdim\pageshrink>\z@\pageshrink\z@\fi\fi}{}{\reportmd@patchfailed{\string\LT@start}}
+% longtable は表の脚があると \maxdepth を 0 にする。表の終わりの \penalty -\LT@end@pen でページを組み直すときも
+% 0 のままだと、そのページの残り（表のあとの段落）の最後の行の深さが下端に収まらず、次のページに送られる。
+% 組み直す前に、表の前の値に戻す
+\let\reportmd@restoremaxdepth\relax
+\patchcmd{\LT@start}{\maxdepth\z@}{\edef\reportmd@restoremaxdepth{\maxdepth\the\maxdepth\relax}\maxdepth\z@}{}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\endlongtable}{\endgraf\penalty -\LT@end@pen}{\reportmd@restoremaxdepth\endgraf\penalty -\LT@end@pen}{}{\reportmd@patchfailed{\string\endlongtable}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
 % 使っても入らないように空きを足して、見出しの前で改ページさせる。見出し（\reportmd@headstart から今まで。
 % 見出しのあとでページが変わっていれば（\c@page で調べる）、ページの初めから）と一緒には次のページにも入らないときは、

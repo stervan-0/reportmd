@@ -886,6 +886,36 @@ func TestShortTableUsesPageShrink(t *testing.T) {
 	}
 }
 
+// 表の終わりでページを組み直すときは、\maxdepth を表の前の値に戻す（longtable は表の脚があると 0 にするので、
+// そのままだと、表のあとの段落の最後の行の深さがページの下端に収まらず、段落が次のページに送られる）
+func TestLongTableRestoresMaxDepth(t *testing.T) {
+	latexReady(t)
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	input := filepath.Join(dir, "test.reportmd")
+	os.WriteFile(input, []byte("前。\n\n```{=latex}\n\\tracingpages=1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n後。\n"), 0o644)
+	if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: config.Default(), WorkDir: work}); err != nil {
+		t.Fatal(err)
+	}
+	logs, _ := filepath.Glob(filepath.Join(work, "*.log"))
+	found := false
+	for _, name := range logs {
+		log, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(log), "max depth=") {
+			found = true
+		}
+		if strings.Contains(string(log), "max depth=0.0") {
+			t.Errorf("\\maxdepth が 0 のままページを組んだ（%s）", name)
+		}
+	}
+	if !found {
+		t.Fatal("ログにページの組み立ての記録（\\tracingpages）がない")
+	}
+}
+
 // 段落の見出し（####）の直後の表も、見出しと表の最初のまとまりが入らなければ、一緒に次のページに送る
 func TestLongTableAfterRunInHeading(t *testing.T) {
 	latexReady(t)
@@ -912,8 +942,9 @@ func TestLongTableAfterRunInHeading(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			firstRow := regexp.MustCompile(`(?m)^r1$`)
 			for i, page := range strings.Split(string(out), "\f") {
-				if strings.Contains(page, "小見出し") && !strings.Contains(page, "r1") {
+				if strings.Contains(page, "小見出し") && !firstRow.MatchString(page) {
 					t.Errorf("見出しだけが %d ページ目に残った", i+1)
 				}
 			}
