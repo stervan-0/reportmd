@@ -1926,7 +1926,7 @@ end
 -- tabular に組み、ページをまたいで分割しない。
 --   - 脚注の中の表（脚注の中では分割できず、位置も崩れる）
 --   - 表のセルの中の表（longtable は入れ子にできない）
---   - 箇条書き・番号付きリスト・定義リストの項目の最初の表（longtable では、項目の記号が表の横に出ない）
+--   - 箇条書き・番号付きリスト・定義リストの項目の最初の表（longtable では、項目の記号が表の横に出ない。mark_leading_table）
 local function mark_unsplit(tbl)
   if not has_class(tbl, UNSPLIT) then
     tbl.classes:insert(UNSPLIT)
@@ -1934,45 +1934,68 @@ local function mark_unsplit(tbl)
   return tbl
 end
 
--- 項目（ブロックの並び）の最初の表（![t:...] の見出しのあとの表を含む）に印を付ける。
--- 最初のブロックが引用や Div なら、その中の最初の表も、項目の記号の横に出るので印を付ける。
--- 前にある生の LaTeX のブロックは飛ばす（段落を始めないので、項目の記号は表の横に出る）
--- 段落を始めないブロック（生の LaTeX と、その中身だけの Div）か。項目の最初にあっても、
--- 項目の記号はその後のブロックと一緒に組まれる
-local function without_paragraph(block)
-  if block.t == 'RawBlock' then
-    return true
-  end
-  if block.t == 'Div' and not has_class(block, 'reportmd-table-caption') then
-    for _, inner in ipairs(block.content) do
-      if not without_paragraph(inner) then
-        return false
-      end
-    end
-    return true
-  end
-  return false
+-- 段落に、見える文字（文字・文中のコード・数式）があるか。画像の代替テキストと脚注の中は数えない
+local function has_visible_text(inlines)
+  local found = false
+  pandoc.Inlines(inlines):walk({
+    traverse = 'topdown',
+    Image = function(image)
+      return image, false
+    end,
+    Note = function(note)
+      return note, false
+    end,
+    Str = function(str)
+      found = true
+      return str
+    end,
+    Code = function(code)
+      found = true
+      return code
+    end,
+    Math = function(math)
+      found = true
+      return math
+    end,
+  })
+  return found
 end
 
-local function mark_first_table(item)
+-- 項目（ブロックの並び）の最初の表（![t:...] の見出しのあとの表を含む）に印を付ける。
+-- longtable は段落を始めないので、項目の記号を表の横に出せない（記号の箱が残る）。そのため、
+-- 確実に段落を始める（項目の記号を使い切る）ブロックより前にある表を、すべて最初の表とみなす。
+-- 図（浮動体）・生のブロック・見える文字のない段落などは、段落を始めないことがあるので飛ばす。
+-- 引用や Div の中も同じように調べる。2つ目の値は、項目の記号を使い切ったか
+local function mark_leading_table(item)
   for i, block in ipairs(item) do
     if block.t == 'Table' then
       mark_unsplit(block)
-      return item
+      return item, true
     elseif block.t == 'Div' and has_class(block, 'reportmd-table-caption') then
       if item[i + 1] ~= nil and item[i + 1].t == 'Table' then
         mark_unsplit(item[i + 1])
       end
-      return item
-    elseif not without_paragraph(block) then
-      if block.t == 'BlockQuote' or block.t == 'Div' then
-        block.content = mark_first_table(block.content)
-        item[i] = block
+      return item, true
+    elseif block.t == 'BlockQuote' or block.t == 'Div' then
+      local content, used = mark_leading_table(block.content)
+      block.content = content
+      item[i] = block
+      -- クラスの付いた Div は、変換のあと浮動体などになることがあるので、使い切ったとはみなさない
+      if used and (block.t == 'BlockQuote' or #block.classes == 0) then
+        return item, true
       end
-      return item
+    elseif (block.t == 'Para' or block.t == 'Plain') and has_visible_text(block.content) then
+      return item, true
+    elseif block.t == 'Header' or block.t == 'BulletList' or block.t == 'OrderedList'
+        or block.t == 'DefinitionList' or block.t == 'LineBlock' or block.t == 'HorizontalRule' then
+      return item, true
     end
   end
-  return item
+  return item, false
+end
+
+local function mark_first_table(item)
+  return (mark_leading_table(item))
 end
 
 local function mark_list_items(list)

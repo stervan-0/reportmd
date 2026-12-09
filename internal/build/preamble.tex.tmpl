@@ -49,8 +49,18 @@
 % 見出しの前で改ページさせる（longtable のように \vfil\break すると、見出しだけがページの最後に残る）
 \newif\ifreportmdtablenobreak
 \newif\ifreportmd@inlabel
+% 項目の記号に中身があるか（\@item で、記号の箱の大きさから調べる。引用の記号は空）。
+% 項目の記号がまだ出ていないまま longtable を始めるときは（filter.lua は、そうならないように
+% 項目の最初の表を tabular にするが、判定が外れたとき）、記号を捨てずに表の前の行に出す
+\newif\ifreportmd@label
+% 記号の箱は \hss\llap{...} のように幅が 0 のことがあるので、高さ・深さ・幅のどれかがあれば中身があるとみなす
+\def\reportmd@checklabel{\ifdim\ht\@tempboxa>\z@\global\reportmd@labeltrue\fi
+  \ifdim\dp\@tempboxa>\z@\global\reportmd@labeltrue\fi\ifdim\wd\@tempboxa>\z@\global\reportmd@labeltrue\fi}
+\newcommand{\reportmd@flushlabel}{\if@inlabel\ifreportmd@label\indent\par\fi\fi}
 % 変更できなかった（longtable などの版が変わった）ときは、警告を出す（表は longtable のとおりに組まれる）
 \def\reportmd@patchfailed#1{\GenericWarning{}{reportmd Warning: #1 を変更できませんでした（表の改ページの調整が効きません）}}
+\pretocmd{\@item}{\if@noparitem\else\global\reportmd@labelfalse\fi}{}{\reportmd@patchfailed{\string\@item}}
+\patchcmd{\@item}{\sbox\@tempboxa{\makelabel{#1}}}{\sbox\@tempboxa{\makelabel{#1}}\reportmd@checklabel}{}{\reportmd@patchfailed{\string\@item}}
 \patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{\reportmd@patchfailed{\string\LT@start}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
@@ -83,7 +93,7 @@
 \newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さと段落の間の空きから求める。引用の中では \parskip が 0 でない）
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+\newcommand{\reportmdtablestyle}{\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
   \LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \if@inlabel\reportmd@inlabeltrue\global\@inlabelfalse\global\@newlistfalse\global\setbox\@labels\box\voidb@x\else\reportmd@inlabelfalse\fi

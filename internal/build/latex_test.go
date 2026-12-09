@@ -1,6 +1,7 @@
 package build
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -732,7 +733,7 @@ func TestTableFirstInQuote(t *testing.T) {
 	}
 }
 
-// 項目の最初が生の LaTeX のブロックで、その次が表でも、項目の記号（定義リストでは用語）が出る
+// 項目の最初が生の LaTeX のブロックや図で、その次が表でも、項目の記号（定義リストでは用語）が出る
 func TestTableAfterRawBlockInItem(t *testing.T) {
 	latexReady(t)
 	if _, err := exec.LookPath("pdftotext"); err != nil {
@@ -745,8 +746,14 @@ func TestTableAfterRawBlockInItem(t *testing.T) {
 	indent := func(text, prefix string) string {
 		return strings.TrimSuffix(strings.ReplaceAll(text, "\n", "\n"+prefix), prefix)
 	}
-	text := "用語の見出し\n:   " + indent(raw, "    ") + "\n- " + indent(raw, "  ") + "\n7. " + indent(raw, "   ")
+	figure := "![画像](a.png)\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n"
+	text := "用語の見出し\n:   " + indent(raw, "    ") + "\n- " + indent(raw, "  ") + "\n7. " + indent(raw, "   ") +
+		"\n次の用語\n:   " + indent(figure, "    ") + "\n12. " + indent(figure, "    ") +
+		// filter.lua の判定が外れて longtable になっても、記号を捨てない（表の前の行に出す）
+		"\n```{=latex}\n\\begin{enumerate}\\setcounter{enumi}{20}\\item\n```\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n\n```{=latex}\n\\end{enumerate}\n```\n"
 	os.WriteFile(input, []byte(text), 0o644)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+	os.WriteFile(filepath.Join(dir, "a.png"), png, 0o644)
 	if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
 		t.Fatal(err)
 	}
@@ -754,7 +761,7 @@ func TestTableAfterRawBlockInItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"用語の見出し", "•", "7."} {
+	for _, want := range []string{"用語の見出し", "•", "7.", "次の用語", "12.", "21."} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("%q が出ていない:\n%s", want, out)
 		}
