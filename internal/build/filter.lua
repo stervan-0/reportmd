@@ -1935,18 +1935,42 @@ local function mark_unsplit(tbl)
 end
 
 -- 項目（ブロックの並び）の最初の表（![t:...] の見出しのあとの表を含む）に印を付ける。
--- 最初のブロックが引用や Div なら、その中の最初の表も、項目の記号の横に出るので印を付ける
-local function mark_first_table(item)
-  local first = item[1]
-  if first ~= nil and first.t == 'Table' then
-    mark_unsplit(first)
-  elseif first ~= nil and first.t == 'Div' and has_class(first, 'reportmd-table-caption') then
-    if item[2] ~= nil and item[2].t == 'Table' then
-      mark_unsplit(item[2])
+-- 最初のブロックが引用や Div なら、その中の最初の表も、項目の記号の横に出るので印を付ける。
+-- 前にある生の LaTeX のブロックは飛ばす（段落を始めないので、項目の記号は表の横に出る）
+-- 段落を始めないブロック（生の LaTeX と、その中身だけの Div）か。項目の最初にあっても、
+-- 項目の記号はその後のブロックと一緒に組まれる
+local function without_paragraph(block)
+  if block.t == 'RawBlock' then
+    return true
+  end
+  if block.t == 'Div' and not has_class(block, 'reportmd-table-caption') then
+    for _, inner in ipairs(block.content) do
+      if not without_paragraph(inner) then
+        return false
+      end
     end
-  elseif first ~= nil and (first.t == 'BlockQuote' or first.t == 'Div') then
-    first.content = mark_first_table(first.content)
-    item[1] = first
+    return true
+  end
+  return false
+end
+
+local function mark_first_table(item)
+  for i, block in ipairs(item) do
+    if block.t == 'Table' then
+      mark_unsplit(block)
+      return item
+    elseif block.t == 'Div' and has_class(block, 'reportmd-table-caption') then
+      if item[i + 1] ~= nil and item[i + 1].t == 'Table' then
+        mark_unsplit(item[i + 1])
+      end
+      return item
+    elseif not without_paragraph(block) then
+      if block.t == 'BlockQuote' or block.t == 'Div' then
+        block.content = mark_first_table(block.content)
+        item[i] = block
+      end
+      return item
+    end
   end
   return item
 end

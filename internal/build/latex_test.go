@@ -731,3 +731,32 @@ func TestTableFirstInQuote(t *testing.T) {
 		})
 	}
 }
+
+// 項目の最初が生の LaTeX のブロックで、その次が表でも、項目の記号（定義リストでは用語）が出る
+func TestTableAfterRawBlockInItem(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	raw := "```{=latex}\n\\small\n```\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n"
+	indent := func(text, prefix string) string {
+		return strings.TrimSuffix(strings.ReplaceAll(text, "\n", "\n"+prefix), prefix)
+	}
+	text := "用語の見出し\n:   " + indent(raw, "    ") + "\n- " + indent(raw, "  ") + "\n7. " + indent(raw, "   ")
+	os.WriteFile(input, []byte(text), 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"用語の見出し", "•", "7."} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("%q が出ていない:\n%s", want, out)
+		}
+	}
+}
