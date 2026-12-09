@@ -1934,6 +1934,8 @@ local function mark_unsplit(tbl)
   return tbl
 end
 
+local FLUSH_LABEL = '\\reportmdflushlabel'
+
 -- 段落に、見える文字（文字・文中のコード・数式）があるか。画像の代替テキストと脚注の中は数えない
 local function has_visible_text(inlines)
   local found = false
@@ -1990,9 +1992,10 @@ local function mark_leading_table(item, nested)
     elseif block.t == 'Header' and block.level >= 4 then
       -- \paragraph・\subparagraph（後ろの段落の行頭に置く見出し）は、\everypar を置き換えるので、
       -- 項目の記号がまだ出ていないと、記号が消え、次の \item で LaTeX のエラーになる。
-      -- 見出しの前で、記号がまだ出ていなければ記号の行を出す（項目の最初の見出しは、Pandoc が \item ~ で出す）
+      -- 見出しの前で、記号がまだ出ていなければ記号の行を出す（項目の最初の見出しは、Pandoc が \item ~ で出す。
+      -- 引用の中の見出しは Pandoc が \mbox{} を出すので、mark_unsplit_tables があとで取り除く）
       if nested or i > 1 then
-        table.insert(item, i, pandoc.RawBlock('latex', '\\reportmdflushlabel'))
+        table.insert(item, i, pandoc.RawBlock('latex', FLUSH_LABEL))
       end
       return item, true
     elseif block.t == 'Header' or block.t == 'BulletList' or block.t == 'OrderedList'
@@ -2021,7 +2024,7 @@ local function mark_unsplit_tables(doc)
     return doc
   end
   local inner = { Table = mark_unsplit }
-  return doc:walk({
+  doc = doc:walk({
     Note = function(note)
       return note:walk(inner)
     end,
@@ -2043,6 +2046,17 @@ local function mark_unsplit_tables(doc)
       return list
     end,
   })
+  -- 引用の中の段落の見出しの前には、Pandoc が \mbox{} を出して項目の記号を出すので、
+  -- \reportmdflushlabel（mark_leading_table）は要らない（あると空の行が1行増える）。
+  -- 項目の中の引用は、外側の項目をたどるときに足すので、すべてたどったあとで取り除く
+  local flush = { RawBlock = function(raw)
+    if raw.format == 'latex' and raw.text == FLUSH_LABEL then
+      return {}
+    end
+  end }
+  return doc:walk({ BlockQuote = function(quote)
+    return quote:walk(flush)
+  end })
 end
 
 -- 設定を読み、図表・数式の名前と番号の対応を作る走査を先に行い、そのあとで変換の走査を行う。

@@ -49,6 +49,7 @@
 % 見出しの前で改ページさせる（longtable のように \vfil\break すると、見出しだけがページの最後に残る）
 \newif\ifreportmdtablenobreak
 \newif\ifreportmd@inlabel
+\newif\ifreportmd@runin % run-in の見出し（\paragraph など）の直後の表か。見出しと表を一緒に次のページに送る
 % 項目の記号に中身があるか（\@item で、記号の箱の大きさから調べる。引用の記号は空）。
 % 項目の記号がまだ出ていないまま longtable を始めるときは（filter.lua は、そうならないように
 % 項目の最初の表を tabular にするが、判定が外れたとき）、記号を捨てずに表の前の行に出す
@@ -65,6 +66,26 @@
 \patchcmd{\@item}{\sbox\@tempboxa{\makelabel{#1}}}{\sbox\@tempboxa{\makelabel{#1}}\reportmd@checklabel}{}{\reportmd@patchfailed{\string\@item}}
 \patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{\reportmd@patchfailed{\string\LT@start}}
+% 表の全体が1つのまとまりに入る（\endlongtable から \LT@start を呼ぶ）短い表は、ページの縮みしろ（\pageshrink）を
+% 使えば表の全体がこのページに入るなら、改ページせず、縮みしろも残す（tabular で組んでいたときと同じく、
+% ページを少し詰めれば入る表を次のページに送らない）。表はこのページで終わるので、表の途中の改ページ
+% （\LT@output。ページの下を \vss にして組むので、縮みしろを使うとはみ出す）は起きない。
+% ページをまたぐ表は、longtable のとおり縮みしろを使わない
+\newif\ifreportmd@lastchunk
+\newif\ifreportmd@keepshrink
+\patchcmd{\endlongtable}{\LT@echunk\LT@start}{\LT@echunk\reportmd@lastchunktrue\LT@start}{}{\reportmd@patchfailed{\string\endlongtable}}
+\def\reportmd@fitshrink{\reportmd@keepshrinkfalse
+  \ifreportmd@lastchunk
+    \@tempdima\pagetotal
+    \advance\@tempdima\ht\ifvoid\LT@firsthead\LT@head\else\LT@firsthead\fi
+    \advance\@tempdima\dp\ifvoid\LT@firsthead\LT@head\else\LT@firsthead\fi
+    \advance\@tempdima\ht\z@\advance\@tempdima\dp\z@
+    \advance\@tempdima\ht\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi
+    \advance\@tempdima-\pagegoal
+    \ifdim\@tempdima>\pageshrink\else\reportmd@keepshrinktrue\dimen@\z@\fi
+  \fi}
+\patchcmd{\LT@start}{\ifdim \dimen@>\z@}{\reportmd@fitshrink\ifdim \dimen@>\z@}{}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\LT@start}{\ifdim\pageshrink>\z@\pageshrink\z@\fi}{\ifreportmd@keepshrink\else\ifdim\pageshrink>\z@\pageshrink\z@\fi\fi}{}{\reportmd@patchfailed{\string\LT@start}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
 % 使っても入らないように空きを足して、見出しの前で改ページさせる。見出し（\reportmd@headstart から今まで。
 % 見出しのあとでページが変わっていれば（\c@page で調べる）、ページの初めから）と一緒には次のページにも入らないときは、
@@ -97,7 +118,7 @@
 \newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さと段落の間の空きから求める。引用の中では \parskip が 0 でない）
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\if@noskipsec\leavevmode\unskip\par\partopsep\z@\fi\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\reportmdtablenobreakfalse\fi
+\newcommand{\reportmdtablestyle}{\if@noskipsec\leavevmode\unskip\par\partopsep\z@\reportmd@runintrue\else\reportmd@runinfalse\fi\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\ifreportmd@runin\reportmdtablenobreaktrue\nobreak\else\reportmdtablenobreakfalse\fi\fi
   \LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \if@inlabel\reportmd@inlabeltrue\global\@inlabelfalse\global\@newlistfalse\global\setbox\@labels\box\voidb@x\else\reportmd@inlabelfalse\fi

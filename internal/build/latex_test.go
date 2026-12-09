@@ -851,3 +851,72 @@ func TestRunInHeadingAfterFigureInItem(t *testing.T) {
 		}
 	}
 }
+
+// ページを少し詰めれば入る短い表は、tabular で組んでいたときと同じく、次のページに送らない
+// （examples/table/tables.reportmd の表4は、1ページ目の下に入る）
+func TestShortTableUsesPageShrink(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	text, err := os.ReadFile(filepath.Join("..", "..", "examples", "table", "tables.reportmd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	os.WriteFile(input, text, 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default(), WorkDir: filepath.Join(dir, "work")}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "長い文の折り返し") {
+		t.Errorf("表4が1ページ目にない:\n%s", out)
+	}
+	logs, _ := filepath.Glob(filepath.Join(dir, "work", "*.log"))
+	for _, log := range logs {
+		data, _ := os.ReadFile(log)
+		if strings.Contains(string(data), "Overfull \\vbox") {
+			t.Errorf("%s に Overfull \\vbox がある", log)
+		}
+	}
+}
+
+// 段落の見出し（####）の直後の表も、見出しと表の最初のまとまりが入らなければ、一緒に次のページに送る
+func TestLongTableAfterRunInHeading(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	paragraph := strings.Repeat("ほんぶんの文章です。", 30) + "\n\n"
+	var rows strings.Builder
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&rows, "| r%d | x |\n", i)
+	}
+	for n := 9; n <= 11; n++ {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			text := strings.Repeat(paragraph, n) + "#### 小見出し\n\n| 列 | B |\n|---|---|\n" + rows.String() + "\n後。\n"
+			os.WriteFile(input, []byte(text), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, page := range strings.Split(string(out), "\f") {
+				if strings.Contains(page, "小見出し") && !strings.Contains(page, "r1") {
+					t.Errorf("見出しだけが %d ページ目に残った", i+1)
+				}
+			}
+		})
+	}
+}
