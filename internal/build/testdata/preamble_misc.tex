@@ -65,11 +65,22 @@
 % （\LT@output。ページの下を \vss にして組むので、縮みしろを使うとはみ出す）は起きない。
 % 表の脚（\LT@foot）は、longtable がこのあと \pagegoal から引くので、判定にも足す。表の最後の行の深さは、このページは
 % 表の前の \maxdepth で組むので、それを超える分だけ足す（判定と、実際に分割するかどうかを一致させる）。
+% 表の中の脚注の文は、ページの下に入れる分だけ \pagegoal を減らすので、その高さ（\reportmd@ftnheight。表の中では
+% \@footnotetext を包み、脚注の文を同じように箱に組んで測る）と、脚注の上の空き（\skip\footins。その縮みしろは
+% ページの縮みしろに加わるので引く）も足す
+% （そのページにすでに脚注があれば空きは重ねて数えるが、残す側に外れるだけなので、はみ出さない）。
 % 2つ以上のまとまりに分かれる表は、ここでは縮みしろを残さない（ページの中で終われば、longtable が
 % 最後にページを組み直すときに縮みしろが戻ることはある）
 \newif\ifreportmd@lastchunk
 \newif\ifreportmd@keepshrink
 \patchcmd{\endlongtable}{\LT@echunk\LT@start}{\LT@echunk\reportmd@lastchunktrue\LT@start}{}{\reportmd@patchfailed{\string\endlongtable}}
+\newdimen\reportmd@ftnheight
+\newbox\reportmd@ftnbox
+\long\def\reportmd@measureftntext#1{\setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@origftntext{#1}}%
+  \global\advance\reportmd@ftnheight\ht\reportmd@ftnbox\global\advance\reportmd@ftnheight\dp\reportmd@ftnbox
+  \reportmd@origftntext{#1}}
+\def\reportmd@measurenotes{\global\reportmd@ftnheight\z@
+  \ifx\@footnotetext\reportmd@measureftntext\else\let\reportmd@origftntext\@footnotetext\let\@footnotetext\reportmd@measureftntext\fi}
 \def\reportmd@fitshrink{\reportmd@keepshrinkfalse
   \ifreportmd@lastchunk
     \@tempdima\pagetotal
@@ -78,6 +89,7 @@
     \advance\@tempdima\ht\z@\ifdim\dp\z@>\maxdepth\advance\@tempdima\dp\z@\advance\@tempdima-\maxdepth\fi
     \advance\@tempdima\ht\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi
     \advance\@tempdima\ht\LT@foot
+    \ifdim\reportmd@ftnheight>\z@\advance\@tempdima\reportmd@ftnheight\advance\@tempdima\skip\footins\advance\@tempdima-\glueshrink\skip\footins\fi
     \advance\@tempdima-\pagegoal
     \ifdim\@tempdima>\pageshrink\else\reportmd@keepshrinktrue\dimen@\z@\fi
   \fi}
@@ -121,7 +133,7 @@
 \newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さと段落の間の空きから求める。引用の中では \parskip が 0 でない）
 \newcommand{\reportmdtablefirstheight}{\maxdimen}
 \newcommand{\reportmdtablelastdepth}{1000\p@}
-\newcommand{\reportmdtablestyle}{\if@noskipsec\leavevmode\unskip\par\partopsep\z@\reportmd@runintrue\else\reportmd@runinfalse\fi\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\ifreportmd@runin\reportmdtablenobreaktrue\nobreak\else\reportmdtablenobreakfalse\fi\fi
+\newcommand{\reportmdtablestyle}{\reportmd@measurenotes\if@noskipsec\leavevmode\unskip\par\partopsep\z@\reportmd@runintrue\else\reportmd@runinfalse\fi\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\ifreportmd@runin\reportmdtablenobreaktrue\nobreak\else\reportmdtablenobreakfalse\fi\fi
   \LTleft=\@totalleftmargin\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
   \LTpre\z@\LTpost\z@
   \if@inlabel\reportmd@inlabeltrue\global\@inlabelfalse\global\@newlistfalse\global\setbox\@labels\box\voidb@x\else\reportmd@inlabelfalse\fi

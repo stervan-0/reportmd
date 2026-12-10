@@ -886,6 +886,62 @@ func TestShortTableUsesPageShrink(t *testing.T) {
 	}
 }
 
+// セルに脚注のある短い表は、脚注の文の高さも含めて、縮みしろを使えば入るかを調べる。入らないのに縮みしろを残すと、
+// 表を分割したページで、表の最後の行が脚注の上の空きに食い込む
+func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
+	for _, space := range []string{"189", "190", "191", "216", "217", "218"} {
+		t.Run(space, func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < 8; i++ {
+				text.WriteString(strings.Repeat("ほんぶんの文章です。", 7) + "\n\n")
+			}
+			fmt.Fprintf(&text, "```{=latex}\n\\vspace*{%spt}\n```\n\n![t:上のキャプション]\n\n| 列A | 列B |\n|---|---|\n", space)
+			for r := 1; r <= 8; r++ {
+				fmt.Fprintf(&text, "| 行%d[^n%d] | あ |\n", r, r)
+			}
+			text.WriteString("\nあとのだんらく。\n\n")
+			for r := 1; r <= 8; r++ {
+				fmt.Fprintf(&text, "[^n%d]: きゃくちゅう%d。\n\n", r, r)
+			}
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lastRow, firstNote := 0.0, 0.0
+			for _, m := range word.FindAllStringSubmatch(string(out), -1) {
+				top, _ := strconv.ParseFloat(m[1], 64)
+				bottom, _ := strconv.ParseFloat(m[2], 64)
+				if strings.HasPrefix(m[3], "行") && bottom > lastRow {
+					lastRow = bottom
+				}
+				if strings.HasPrefix(m[3], "きゃくちゅう") && (firstNote == 0 || top < firstNote) {
+					firstNote = top
+				}
+			}
+			if lastRow == 0 || firstNote == 0 {
+				t.Fatalf("1ページ目に表の行か脚注がない")
+			}
+			// 縮みしろを使わずに組んだときの間は約 10pt。食い込むと約 5pt になる
+			if firstNote-lastRow < 8 {
+				t.Errorf("表の最後の行と脚注の間が狭い（%.1fpt）", firstNote-lastRow)
+			}
+		})
+	}
+}
+
 // 表の終わりでページを組み直すときは、\maxdepth を表の前の値に戻す（longtable は表の脚があると 0 にするので、
 // そのままだと、表のあとの段落の最後の行の深さがページの下端に収まらず、段落が次のページに送られる）
 func TestLongTableRestoresMaxDepth(t *testing.T) {
