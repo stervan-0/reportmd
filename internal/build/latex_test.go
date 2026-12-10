@@ -1007,7 +1007,11 @@ func TestTableFootnoteLineSpacing(t *testing.T) {
 	for _, width := range []string{"auto", "full"} {
 		t.Run(width, func(t *testing.T) {
 			t.Parallel()
-			text := "本文[^a]。\n\n| 列A | 列B |\n|---|---|\n| 行1[^b] | あ |\n\n[^a]: ほんぶん" + long + "\n\n[^b]: ひょう" + long + "\n"
+			// キャプション・見出し行・セル（l 列）・p 列（区切り行が長い表）の脚注を、それぞれ本文の脚注と比べる
+			p := strings.Repeat("-", 40)
+			text := "本文[^a]。\n\n![t:キャプション[^c]]\n\n| 列A[^h] | 列B |\n|---|---|\n| 行1[^b] | あ |\n\n" +
+				"| 列C | 列D |\n|" + p + "|" + p + "|\n| 行2[^p] | い |\n\n[^a]: ほんぶん" + long +
+				"\n\n[^c]: きゃぷしょん" + long + "\n\n[^h]: みだし" + long + "\n\n[^b]: せる" + long + "\n\n[^p]: ぴーれつ" + long + "\n"
 			dir := t.TempDir()
 			input := filepath.Join(dir, "test.reportmd")
 			output := filepath.Join(dir, "test.pdf")
@@ -1023,27 +1027,34 @@ func TestTableFootnoteLineSpacing(t *testing.T) {
 			}
 			// 脚注の文の各行の上端（脚注の番号の分だけずれた語は、同じ行として数えない）
 			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)<`)
-			var body, table []float64
-			var lines *[]float64
+			names := []string{"ほんぶん", "きゃぷしょん", "みだし", "せる", "ぴーれつ"}
+			lines := map[string][]float64{}
+			cur := ""
 			for _, m := range word.FindAllStringSubmatch(string(out), -1) {
 				y, _ := strconv.ParseFloat(m[1], 64)
-				switch {
-				case strings.HasPrefix(m[2], "ほんぶん"):
-					lines = &body
-				case strings.HasPrefix(m[2], "ひょう"):
-					lines = &table
-				case lines == nil || !strings.Contains(m[2], "きゃくちゅう"):
+				found := false
+				for _, name := range names {
+					if strings.HasPrefix(m[2], name) {
+						cur, found = name, true
+					}
+				}
+				if cur == "" || !found && !strings.Contains(m[2], "きゃくちゅう") {
 					continue
 				}
-				if n := len(*lines); n == 0 || y-(*lines)[n-1] > 3 {
-					*lines = append(*lines, y)
+				if n := len(lines[cur]); n == 0 || y-lines[cur][n-1] > 3 {
+					lines[cur] = append(lines[cur], y)
 				}
 			}
-			if len(body) < 3 || len(table) < 3 {
-				t.Fatalf("脚注の文の行が足りない（本文 %v、表 %v）", body, table)
+			for _, name := range names {
+				if len(lines[name]) < 3 {
+					t.Fatalf("脚注の文の行が足りない（%s：%v）", name, lines[name])
+				}
 			}
-			if d := (table[1] - table[0]) - (body[1] - body[0]); d < -0.3 || d > 0.3 {
-				t.Errorf("表の脚注の行送り（%.1fpt）が本文の脚注（%.1fpt）と違う", table[1]-table[0], body[1]-body[0])
+			body := lines["ほんぶん"][1] - lines["ほんぶん"][0]
+			for _, name := range names[1:] {
+				if d := lines[name][1] - lines[name][0] - body; d < -0.3 || d > 0.3 {
+					t.Errorf("表の脚注（%s）の行送り（%.1fpt）が本文の脚注（%.1fpt）と違う", name, lines[name][1]-lines[name][0], body)
+				}
 			}
 		})
 	}
