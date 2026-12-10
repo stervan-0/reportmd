@@ -783,13 +783,20 @@ local function fill_widths(defs)
   end
 end
 
--- 列の書式。幅の指定がある列は、折り返す p 列にする（揃えは保つ）
+-- 列の書式。幅の指定がある列は、折り返す p 列にする（揃えは保つ）。
+-- 列に分ける幅は、本文幅からセルの左右の余白と縦の罫線の太さ（左右の端の2本と、列の間の ncols - 1 本。
+-- 使わない線の太さは 0pt）を引いたもの。こうすると、幅の合計が 1 の表は本文幅にちょうど収まる。
 local function core_spec(letter, width, ncols)
   if width == nil then
     return letter
   end
-  return string.format('>{%s\\arraybackslash}p{(\\linewidth - %d\\tabcolsep) * \\real{%.4f}}',
-    RAGGED[letter], 2 * ncols, width)
+  local inner = ''
+  if ncols > 1 then
+    inner = string.format(' - %d\\reportmdvrulewidth', ncols - 1)
+  end
+  return string.format(
+    '>{%s\\arraybackslash}p{(\\linewidth - %d\\tabcolsep - 2\\reportmdvsidewidth%s) * \\real{%.4f}}',
+    RAGGED[letter], 2 * ncols, inner, width)
 end
 
 -- 本文幅いっぱいに広げる表（tabularx）にするか。

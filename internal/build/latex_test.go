@@ -1007,3 +1007,73 @@ func TestLongTableAfterRunInHeading(t *testing.T) {
 		})
 	}
 }
+
+// 縦の罫線のあるグリッドの表（列の幅を指定した表）も、本文幅にちょうど収まる（列の幅から罫線の太さを引く）。
+// 分割する表（longtable・xltabular）と、分割しない表（リストの項目の最初の表。tabular・tabularx）、
+// width の full と auto で確かめる
+func TestGridTableFitsLineWidth(t *testing.T) {
+	latexReady(t)
+	text, err := os.ReadFile(filepath.Join("..", "..", "examples", "table", "tables.reportmd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extra strings.Builder
+	extra.WriteString("\n\n#1 追加の表\n\n![t:長い表]\n| 番号 | 説明 |\n|------|--------------------------------------------------------------|\n")
+	for i := 1; i <= 45; i++ {
+		fmt.Fprintf(&extra, "| %d | 長い表の行。ページをまたいで分割される。 |\n", i)
+	}
+	extra.WriteString("\n- +------------+------------+------------+\n" +
+		"  | 区分       | 前期       | 後期       |\n" +
+		"  +============+============+============+\n" +
+		"  | 実験       | 合わせて 10 回           |\n" +
+		"  +------------+------------+------------+\n" +
+		"\n- | 項目 | 説明 |\n  |------|--------------------------------------------------------------|\n" +
+		"  | 入力 | 項目の最初の表は、分割しない表として組まれる。 |\n")
+	for _, width := range []string{"full", "auto"} {
+		t.Run(width, func(t *testing.T) {
+			cfg, err := config.New(map[string]any{"table": map[string]any{
+				"width":  width,
+				"header": map[string]any{"bold": true, "align": "center"},
+				"rules": map[string]any{
+					"top": "0.4pt", "header": "0.4pt", "bottom": "0.4pt",
+					"rows": "0.4pt", "vertical": "0.4pt", "sides": "0.4pt",
+				},
+			}}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			work := filepath.Join(dir, "work")
+			input := filepath.Join(dir, "test.reportmd")
+			os.WriteFile(input, append(text, extra.String()...), 0o644)
+			if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: cfg, WorkDir: work}); err != nil {
+				t.Fatal(err)
+			}
+			tex, _ := filepath.Glob(filepath.Join(work, "*.tex"))
+			var source string
+			for _, name := range tex {
+				data, _ := os.ReadFile(name)
+				source += string(data)
+			}
+			for _, env := range []string{`\begin{longtable}`, `\begin{tabular}`} {
+				if !strings.Contains(source, env) {
+					t.Errorf("%s の表がない", env)
+				}
+			}
+			logs, _ := filepath.Glob(filepath.Join(work, "*.log"))
+			if len(logs) == 0 {
+				t.Fatal("LaTeX のログがない")
+			}
+			for _, name := range logs {
+				data, err := os.ReadFile(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i := strings.Index(string(data), "Overfull \\hbox"); i >= 0 {
+					end := min(i+120, len(data))
+					t.Errorf("%s に Overfull \\hbox がある: %s", name, data[i:end])
+				}
+			}
+		})
+	}
+}

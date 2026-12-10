@@ -15,7 +15,8 @@ import (
 // testdata の preamble_*.tex と meta_*.json は、Ruby 版 reportmd が同じ設定から
 // 生成したもの。Go 版でも、同じプリアンブルとメタデータになることを確かめる。
 // Go 版で加えた行（コードの中の欧文と和文のアキをなくす設定、コードブロック・文中のコードの書式、
-// 長い表をページをまたいで分割する longtable の命令）は preamble_*.tex に、
+// 長い表をページをまたいで分割する longtable の命令、
+// 列の幅から引く縦の罫線の太さ）は preamble_*.tex に、
 // Go 版で加えた項目（code_*）は meta_*.json にも足してある。
 var goldenCases = []string{"default", "grid", "custom", "misc"}
 
