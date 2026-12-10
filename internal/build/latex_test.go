@@ -926,15 +926,84 @@ func TestGridTableFitsLineWidth(t *testing.T) {
 	}
 }
 
-// セルに脚注のある短い表は、脚注の文の高さも含めて、縮みしろを使えば入るかを調べる。入らないのに縮みしろを残すと、
-// 表を分割したページで、表の最後の行が脚注の上の空きに食い込む
+// 脚注のある短い表は、脚注の文の高さも含めて、縮みしろを使えば入るかを調べる。入らないのに縮みしろを残すと、
+// 表を分割したページで、表の最後の行が脚注の上の空きに食い込む。セルの脚注のほか、p 列（区切り行の長い表）の
+// 脚注と、キャプション・見出し行の脚注（\footnotetext[番号] で出す）も数える
 func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {
 	latexReady(t)
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext がありません")
 	}
 	word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
-	for _, space := range []string{"189", "190", "191", "216", "217", "218"} {
+	cases := []struct {
+		name, caption, head, sep, row string
+		notes                         []string
+		spaces                        []string
+	}{
+		{"セル", "上のキャプション", "| 列A | 列B |", "|---|---|", "| 行%[1]d[^n%[1]d] | あ |",
+			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"189", "190", "191", "216", "217", "218"}},
+		{"p列", "上のキャプション", "| 列A | 列B |", "|" + strings.Repeat("-", 40) + "|" + strings.Repeat("-", 40) + "|", "| 行%[1]d[^n%[1]d] | あ |",
+			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"189", "191", "216", "218"}},
+		{"キャプションと見出し行", "上のキャプション[^c]", "| 列A[^h1] | 列B[^h2] |", "|---|---|", "| 行%[1]d | あ |",
+			[]string{"c", "h1", "h2"}, []string{"218", "219", "220"}},
+	}
+	for _, c := range cases {
+		for _, space := range c.spaces {
+			t.Run(c.name+"・"+space, func(t *testing.T) {
+				t.Parallel()
+				var text strings.Builder
+				for i := 0; i < 8; i++ {
+					text.WriteString(strings.Repeat("ほんぶんの文章です。", 7) + "\n\n")
+				}
+				fmt.Fprintf(&text, "```{=latex}\n\\vspace*{%spt}\n```\n\n![t:%s]\n\n%s\n%s\n", space, c.caption, c.head, c.sep)
+				for r := 1; r <= 8; r++ {
+					fmt.Fprintf(&text, c.row+"\n", r)
+				}
+				text.WriteString("\nあとのだんらく。\n\n")
+				for _, n := range c.notes {
+					fmt.Fprintf(&text, "[^%s]: きゃくちゅう%s。\n\n", n, n)
+				}
+				dir := t.TempDir()
+				input := filepath.Join(dir, "test.reportmd")
+				output := filepath.Join(dir, "test.pdf")
+				os.WriteFile(input, []byte(text.String()), 0o644)
+				if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				lastRow, firstNote := 0.0, 0.0
+				for _, m := range word.FindAllStringSubmatch(string(out), -1) {
+					top, _ := strconv.ParseFloat(m[1], 64)
+					bottom, _ := strconv.ParseFloat(m[2], 64)
+					if strings.HasPrefix(m[3], "行") && bottom > lastRow {
+						lastRow = bottom
+					}
+					if strings.HasPrefix(m[3], "きゃくちゅう") && (firstNote == 0 || top < firstNote) {
+						firstNote = top
+					}
+				}
+				if lastRow == 0 || firstNote == 0 {
+					t.Fatalf("1ページ目に表の行か脚注がない")
+				}
+				// 縮みしろを使わずに組んだときの間は約 10pt。食い込むと約 5pt になる
+				if firstNote-lastRow < 9.5 {
+					t.Errorf("表の最後の行と脚注の間が狭い（%.1fpt）", firstNote-lastRow)
+				}
+			})
+		}
+	}
+}
+
+// width: full の表（xltabular）でも、本文の行の脚注の文は、その行と同じページに出す
+func TestFullWidthTableFootnotesOnSamePage(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, space := range []string{"150", "190", "230"} {
 		t.Run(space, func(t *testing.T) {
 			t.Parallel()
 			var text strings.Builder
@@ -953,30 +1022,30 @@ func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {
 			input := filepath.Join(dir, "test.reportmd")
 			output := filepath.Join(dir, "test.pdf")
 			os.WriteFile(input, []byte(text.String()), 0o644)
-			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+			cfg := config.Default()
+			cfg.Table.Width = "full"
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
 				t.Fatal(err)
 			}
-			out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+			out, err := exec.Command("pdftotext", output, "-").Output()
 			if err != nil {
 				t.Fatal(err)
 			}
-			lastRow, firstNote := 0.0, 0.0
-			for _, m := range word.FindAllStringSubmatch(string(out), -1) {
-				top, _ := strconv.ParseFloat(m[1], 64)
-				bottom, _ := strconv.ParseFloat(m[2], 64)
-				if strings.HasPrefix(m[3], "行") && bottom > lastRow {
-					lastRow = bottom
+			// pdftotext は、脚注の番号の前などに空白を入れるので、空白と改行を除いて探す
+			pages := strings.Split(strings.NewReplacer(" ", "", "\n", "").Replace(string(out)), "\f")
+			pageOf := func(s string) int {
+				for i, page := range pages {
+					if strings.Contains(page, s) {
+						return i + 1
+					}
 				}
-				if strings.HasPrefix(m[3], "きゃくちゅう") && (firstNote == 0 || top < firstNote) {
-					firstNote = top
+				return 0
+			}
+			for r := 1; r <= 8; r++ {
+				row, note := pageOf(fmt.Sprintf("行%d", r)), pageOf(fmt.Sprintf("きゃくちゅう%d。", r))
+				if row == 0 || row != note {
+					t.Errorf("行%d（%dページ目）と脚注の文（%dページ目）が別のページにある", r, row, note)
 				}
-			}
-			if lastRow == 0 || firstNote == 0 {
-				t.Fatalf("1ページ目に表の行か脚注がない")
-			}
-			// 縮みしろを使わずに組んだときの間は約 10pt。食い込むと約 5pt になる
-			if firstNote-lastRow < 8 {
-				t.Errorf("表の最後の行と脚注の間が狭い（%.1fpt）", firstNote-lastRow)
 			}
 		})
 	}

@@ -78,8 +78,13 @@
 \long\def\reportmd@measureftntext#1{\setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@origftntext{#1}}%
   \global\advance\reportmd@ftnheight\ht\reportmd@ftnbox\global\advance\reportmd@ftnheight\dp\reportmd@ftnbox
   \reportmd@origftntext{#1}}
+% 包むのは、脚注の文をページの下に入れる命令。hyperref があれば \H@@footnotetext（セルの脚注の \@footnotetext も、
+% p 列やキャプション・見出し行の脚注の \footnotetext[番号] も、ここを通る）、なければ \@footnotetext
 \def\reportmd@measurenotes{\global\reportmd@ftnheight\z@
-  \ifx\@footnotetext\reportmd@measureftntext\else\let\reportmd@origftntext\@footnotetext\let\@footnotetext\reportmd@measureftntext\fi}
+  \@ifundefined{H@@footnotetext}{\ifx\@footnotetext\reportmd@measureftntext\else
+      \let\reportmd@origftntext\@footnotetext\let\@footnotetext\reportmd@measureftntext\fi}%
+    {\ifx\H@@footnotetext\reportmd@measureftntext\else
+      \let\reportmd@origftntext\H@@footnotetext\let\H@@footnotetext\reportmd@measureftntext\fi}}
 \def\reportmd@fitshrink{\reportmd@keepshrinkfalse
   \ifreportmd@lastchunk
     \@tempdima\pagetotal
@@ -173,7 +178,8 @@
 % 脚注：キャプションと見出し行の脚注の文は、箱の中や、longtable がしまう見出しの中では出力されないので、集めて
 % （\reportmdcollectnotes）、表の本文の最初の行として出す（\reportmdtablenotes）。集めるのは longtable の p 列と同じ
 % \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、集める先（\reportmd@ftntarget）だけを変える。
-% xltabular（\reportmdxltabular）では、p 列の脚注も含めて tabularx の \TX@ftn に集め、表のあとに番号の順に出す
+% xltabular（\reportmdxltabular）でも、longtable と同じく脚注の文を行ごとに出す（tabularx のように表のあとにまとめて
+% 出すと、表を分割するときに脚注の文の高さが数えられず、脚注の番号と文が別のページになる）
 \newtoks\reportmd@ftn
 \let\reportmd@ftntarget\reportmd@ftn
 \AtBeginDocument{\let\reportmd@LTftntext\LT@p@ftntext\let\reportmd@bodystretch\baselinestretch}
@@ -183,9 +189,8 @@
 \newcommand{\reportmdcollectnotes}{\let\@footnotetext\reportmd@ftntext}
 \newif\ifreportmd@trial
 \newcommand{\reportmdtablenotes}{\noalign{\ifreportmd@trial\else\the\reportmd@ftn\global\reportmd@ftn{}\fi}}
-% xltabular：表の前に集めた（上のキャプションの）脚注の文も、\TX@ftn の初めに移す
-\newcommand{\reportmdxltabular}{\let\reportmd@ftntarget\TX@ftn\let\LT@p@ftntext\reportmd@ftntext
-  \global\TX@ftn\expandafter{\the\reportmd@ftn}\global\reportmd@ftn{}}
+% xltabular：最後の組みでも脚注の文を \TX@ftn に集めず、そのまま出す
+\newcommand{\reportmdxltabular}{\let\TX@ftntext\@footnotetext\let\TX@xftntext\@xfootnotenext}
 % tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
 \patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn
   \let\reportmdcollectnotes\relax\reportmd@trialtrue}{}{\reportmd@patchfailed{\string\TX@trial}}
