@@ -886,6 +886,46 @@ func TestShortTableUsesPageShrink(t *testing.T) {
 	}
 }
 
+// 縦の罫線のある表で、幅を指定した列（グリッド表の p 列）の幅は、罫線の太さの分を引いて割り振る
+// （引かないと、表が本文の幅から罫線の分だけはみ出し、Overfull \hbox が出る）。複数の列にまたがるセルも同じ
+func TestGridTableFitsLineWidth(t *testing.T) {
+	latexReady(t)
+	var body strings.Builder
+	body.WriteString("+----------------------+----------------------+--------------+\n| 列A                  | 列B                  | 列C          |\n+======================+======================+==============+\n")
+	for i := 0; i < 30; i++ {
+		body.WriteString("| " + strings.Repeat("ながいぶんしょう", 2) + "     | " + strings.Repeat("ながいぶんしょう", 2) + "     | みじかい     |\n")
+		body.WriteString("+----------------------+----------------------+--------------+\n")
+	}
+	body.WriteString("| 二つの列にまたがるセル。" + strings.Repeat("ながいぶんしょう", 3) + " | みじかい     |\n")
+	body.WriteString("+---------------------------------------------+--------------+\n")
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			work := filepath.Join(dir, "work")
+			input := filepath.Join(dir, "test.reportmd")
+			os.WriteFile(input, []byte("前。\n\n"+body.String()+"\n後。\n"), 0o644)
+			cfg := config.Default()
+			cfg.Table.Rules["vertical"] = "0.4pt"
+			cfg.Table.Rules["sides"] = "0.8pt"
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: cfg, WorkDir: work}); err != nil {
+				t.Fatal(err)
+			}
+			logs, _ := filepath.Glob(filepath.Join(work, "*.log"))
+			if len(logs) == 0 {
+				t.Fatal("LaTeX のログがない")
+			}
+			for _, name := range logs {
+				log, _ := os.ReadFile(name)
+				if strings.Contains(string(log), "Overfull \\hbox") {
+					t.Errorf("表が本文の幅からはみ出している（%s）", name)
+				}
+			}
+		})
+	}
+}
+
 // セルに脚注のある短い表は、脚注の文の高さも含めて、縮みしろを使えば入るかを調べる。入らないのに縮みしろを残すと、
 // 表を分割したページで、表の最後の行が脚注の上の空きに食い込む
 func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {

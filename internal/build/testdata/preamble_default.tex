@@ -203,6 +203,9 @@
 % 縦の罫線（列の間 vrule と、表の左右の端 vside）
 \newcommand{\reportmdvrule}{}
 \newcommand{\reportmdvside}{}
+% 縦の罫線の太さ。幅を指定した列（p 列）の幅は、本文の幅から列の余白とこの罫線の分を引いて割り振る（filter.lua）
+\newdimen\reportmdvrulewidth \reportmdvrulewidth=0pt
+\newdimen\reportmdvsidewidth \reportmdvsidewidth=0pt
 % --- コードブロック（filter.lua が reportmdcode 環境で囲む） ---
 % 長い行は、枠の中で折り返す（和文の行も折り返せるよう、どこでも折り返す）。
 % コードの前後の空きは reportmdcode 環境で決める（fancyvrb のリストの空きは付けない）。

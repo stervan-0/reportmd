@@ -783,13 +783,19 @@ local function fill_widths(defs)
   end
 end
 
--- 列の書式。幅の指定がある列は、折り返す p 列にする（揃えは保つ）
-local function core_spec(letter, width, ncols)
+-- 列の書式。幅の指定がある列は、折り返す p 列にする（揃えは保つ）。列の幅は、本文の幅から列の余白と縦の罫線の
+-- 太さを引いた残りを割り振る（罫線の分を引かないと、罫線のある表が本文の幅からはみ出す）
+local function core_spec(letter, width, ncols, span)
   if width == nil then
     return letter
   end
-  return string.format('>{%s\\arraybackslash}p{(\\linewidth - %d\\tabcolsep) * \\real{%.4f}}',
-    RAGGED[letter], 2 * ncols, width)
+  local inner = ''
+  -- 複数の列にまたがるセルは、またいだ列の間の余白と罫線の分も広げる
+  if span and span > 1 then
+    inner = string.format(' + %d\\tabcolsep + %d\\reportmdvrulewidth', 2 * (span - 1), span - 1)
+  end
+  return string.format('>{%s\\arraybackslash}p{(\\linewidth - %d\\tabcolsep - %d\\reportmdvrulewidth - 2\\reportmdvsidewidth) * \\real{%.4f}%s}',
+    RAGGED[letter], 2 * ncols, ncols - 1, width, inner)
 end
 
 -- 本文幅いっぱいに広げる表（tabularx）にするか。
@@ -905,7 +911,7 @@ local function render_row(row, defs, pending, is_header, without_notes, collect_
         end
         if span > 1 or override or letter ~= def.letter then
           text = string.format('\\multicolumn{%d}{%s}{%s}', span,
-            multicolumn_spec(col, span, ncols, core_spec(letter, width, ncols)), text)
+            multicolumn_spec(col, span, ncols, core_spec(letter, width, ncols, span)), text)
         end
         parts[#parts + 1] = text
         col = col + span
