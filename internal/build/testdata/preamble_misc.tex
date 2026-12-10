@@ -76,9 +76,11 @@
 \patchcmd{\endlongtable}{\LT@echunk\LT@start}{\LT@echunk\reportmd@lastchunktrue\LT@start}{}{\reportmd@patchfailed{\string\endlongtable}}
 \newdimen\reportmd@ftnheight
 \newbox\reportmd@ftnbox
-\long\def\reportmd@measureftntext#1{\setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@origftntext{#1}}%
+% 脚注の文は、表の文字の行送り（\reportmdtablefont）ではなく、本文の脚注と同じ行送りで組む（グループの中だけ戻す）
+\long\def\reportmd@measureftntext#1{\begingroup\let\baselinestretch\reportmd@bodystretch
+  \setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@origftntext{#1}}%
   \global\advance\reportmd@ftnheight\ht\reportmd@ftnbox\global\advance\reportmd@ftnheight\dp\reportmd@ftnbox
-  \reportmd@origftntext{#1}}
+  \reportmd@origftntext{#1}\endgroup}
 % 包むのは、脚注の文をページの下に入れる命令。hyperref があれば \H@@footnotetext（セルの脚注の \@footnotetext も、
 % p 列やキャプション・見出し行の脚注の \footnotetext[番号] も、ここを通る）、なければ \@footnotetext
 \def\reportmd@measurenotes{\global\reportmd@ftnheight\z@

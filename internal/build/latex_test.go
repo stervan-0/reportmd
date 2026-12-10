@@ -997,6 +997,58 @@ func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {
 	}
 }
 
+// 表の中の脚注の文も、本文の脚注と同じ行送りで組む（表の文字の行送り \linespread{1} を脚注に持ち込まない）
+func TestTableFootnoteLineSpacing(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	long := strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 8)
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			text := "本文[^a]。\n\n| 列A | 列B |\n|---|---|\n| 行1[^b] | あ |\n\n[^a]: ほんぶん" + long + "\n\n[^b]: ひょう" + long + "\n"
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 脚注の文の各行の上端（脚注の番号の分だけずれた語は、同じ行として数えない）
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)<`)
+			var body, table []float64
+			var lines *[]float64
+			for _, m := range word.FindAllStringSubmatch(string(out), -1) {
+				y, _ := strconv.ParseFloat(m[1], 64)
+				switch {
+				case strings.HasPrefix(m[2], "ほんぶん"):
+					lines = &body
+				case strings.HasPrefix(m[2], "ひょう"):
+					lines = &table
+				case lines == nil || !strings.Contains(m[2], "きゃくちゅう"):
+					continue
+				}
+				if n := len(*lines); n == 0 || y-(*lines)[n-1] > 3 {
+					*lines = append(*lines, y)
+				}
+			}
+			if len(body) < 3 || len(table) < 3 {
+				t.Fatalf("脚注の文の行が足りない（本文 %v、表 %v）", body, table)
+			}
+			if d := (table[1] - table[0]) - (body[1] - body[0]); d < -0.3 || d > 0.3 {
+				t.Errorf("表の脚注の行送り（%.1fpt）が本文の脚注（%.1fpt）と違う", table[1]-table[0], body[1]-body[0])
+			}
+		})
+	}
+}
+
 // width: full の表（xltabular）でも、本文の行の脚注の文は、その行と同じページに出す
 func TestFullWidthTableFootnotesOnSamePage(t *testing.T) {
 	latexReady(t)
