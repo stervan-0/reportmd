@@ -1107,7 +1107,10 @@ local function latex_tabular(tbl)
     open = '\\begin{tabularx}{\\linewidth}{' .. spec .. '}'
     close = '\\end{tabularx}'
   end
-  return '{\\reportmdtablefont\n' .. open .. '\n' .. table.concat(lines, '\n') .. '\n' .. close .. '\\par}'
+  -- セルの脚注の文は、表の中ではページの下に入れられないので集めておき、表のすぐあとに出す
+  -- （\reportmdboxnotesbegin・\reportmdboxnotesend。表は分割しないので、表と同じページになる）
+  return '{\\reportmdtablefont\\reportmdboxnotesbegin\n' .. open .. '\n' .. table.concat(lines, '\n') .. '\n' .. close ..
+    '\\reportmdboxnotesend\\par}'
 end
 
 -- longtable にしない表：表とキャプションを、設定の位置（中央・左）にまとめて置く。

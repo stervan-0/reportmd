@@ -77,8 +77,12 @@
 \newdimen\reportmd@ftnheight
 \newbox\reportmd@ftnbox
 % 脚注の文は、表の文字の行送り（\reportmdtablefont）ではなく、本文の脚注と同じ行送りで組む（グループの中だけ戻す）
+% 測る組みで進んだ脚注の番号・番号の文字・リンクの行き先（脚注の文の中の脚注）は、本当に組む前に戻す
 \long\def\reportmd@measureftntext#1{\begingroup\let\baselinestretch\reportmd@bodystretch
-  \setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@origftntext{#1}}%
+  \edef\reportmd@restorecounters{\global\c@footnote\the\c@footnote\relax\ifdefined\c@Hfootnote\global\c@Hfootnote\the\c@Hfootnote\relax\fi}%
+  \let\reportmd@savedfnmark\@thefnmark\let\reportmd@savedhref\Hy@footnote@currentHref
+  \setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@measuringtrue\reportmd@origftntext{#1}}%
+  \reportmd@restorecounters\global\let\@thefnmark\reportmd@savedfnmark\global\let\Hy@footnote@currentHref\reportmd@savedhref
   \global\advance\reportmd@ftnheight\ht\reportmd@ftnbox\global\advance\reportmd@ftnheight\dp\reportmd@ftnbox
   \reportmd@origftntext{#1}\endgroup}
 % 包むのは、脚注の文をページの下に入れる命令。hyperref があれば \H@@footnotetext（セルの脚注の \@footnotetext も、
@@ -197,6 +201,41 @@
 % tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
 \patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn
   \let\reportmdcollectnotes\relax\reportmd@trialtrue}{}{\reportmd@patchfailed{\string\TX@trial}}
+% 分割しない表（tabular・tabularx）と、脚注の中の脚注：セルや脚注の文の中で \insert した脚注の文は、ページの下まで
+% 上がらずに消える。そこで \@footnotetext を \reportmd@savenote にして、脚注の文を、番号と hyperref のリンクの行き先
+% （Hfootnote.N）と一緒に集め（\reportmd@notes）、表や脚注の文のあとで、外側の \@footnotetext に渡す（\reportmd@putnotes）。
+% 外側でも集めていれば（入れ子の表、longtable の p 列・見出し行、脚注の中の表）、そこに集まる。
+% 渡すときは、本文の脚注と同じ行送りで組む（表の文字の行送りを戻す）。
+% \reportmd@outernotes は、外側で集めていた分（グループの中で保存する）
+\newtoks\reportmd@notes
+\newtoks\reportmd@outernotes
+\newtoks\reportmd@putting
+\newif\ifreportmd@measuring
+\long\def\reportmd@savenote#1{\begingroup
+  \edef\@tempa{\the\reportmd@notes\noexpand\reportmd@putnote{\the\c@footnote}{\ifdefined\Hy@footnote@currentHref\Hy@footnote@currentHref\fi}}%
+  \global\reportmd@notes\expandafter{\@tempa{#1}}\endgroup}
+\long\def\reportmd@putnote#1#2#3{\begingroup\c@footnote#1\relax\protected@xdef\@thefnmark{\thefootnote}%
+  \def\Hy@footnote@currentHref{#2}\@footnotetext{#3}\endgroup}
+\def\reportmd@savenotes{\reportmd@outernotes\reportmd@notes\global\reportmd@notes{}\let\reportmd@outerftntext\@footnotetext}
+% 脚注の高さを測る組み（\reportmd@measureftntext の箱の中）では、集めた文を出さずに捨てる（本当に組むときに出し、測る）
+\def\reportmd@putnotes{\global\reportmd@putting\reportmd@notes\global\reportmd@notes\reportmd@outernotes
+  \ifreportmd@measuring\else\begingroup\let\@footnotetext\reportmd@outerftntext\let\baselinestretch\reportmd@bodystretch
+    \the\reportmd@putting\endgroup\fi}
+% 分割しない表の前と後（filter.lua。表のグループの中に置く）。tabularx は、最後の組みで \@footnotetext を \TX@ftntext に
+% するので、それも集める命令にし、hyperref が脚注の番号のリンクを外す（\Hy@tabularx@hook）のを止める。
+% longtable のセルの中の表では、p 列も longtable のもの（\LT@startpbox・\LT@endpbox）になり、脚注の文を \LT@p@ftn に
+% 集めて、セルの終わりに出す。そのままでは、外側のセルで集めた脚注の文が内側の表のセルの中で出て消えるので、
+% 表のあいだは \LT@p@ftn を空にし（\reportmd@ltnotes に保存し、表のあとで戻す）、p 列の脚注の文もこちらに集める
+\newtoks\reportmd@ltnotes
+\newcommand{\reportmdboxnotesbegin}{\reportmd@savenotes\let\@footnotetext\reportmd@savenote\let\TX@ftntext\reportmd@savenote
+  \let\Hy@tabularx@hook\relax\reportmd@ltnotes\LT@p@ftn\global\LT@p@ftn{}\let\LT@p@ftntext\reportmd@savenote}
+\newcommand{\reportmdboxnotesend}{\global\LT@p@ftn\reportmd@ltnotes\reportmd@putnotes}
+% 脚注の文の中の脚注：脚注の文を組むあいだ集め、その脚注の文のあとに出す。包むのは、脚注の文をページの下に入れる命令
+% （hyperref があれば \H@@footnotetext、なければ \@footnotetext）
+\long\def\reportmd@nestftntext#1{\begingroup\reportmd@savenotes\reportmd@insftntext{\let\@footnotetext\reportmd@savenote#1}%
+  \reportmd@putnotes\endgroup}
+\AtBeginDocument{\@ifundefined{H@@footnotetext}{\let\reportmd@insftntext\@footnotetext\let\@footnotetext\reportmd@nestftntext}%
+  {\let\reportmd@insftntext\H@@footnotetext\let\H@@footnotetext\reportmd@nestftntext}}
 % 表の中でも、本文の文字の大きさと行送りで組む（\reportmdtablefont の \linespread を戻す）。
 % 箱は、tabularx の試し組みでも使うので、\copy で置く
 \newcommand{\reportmdcaptionbegin}[1]{\if t#1\let\reportmd@capbox\vtop\else\let\reportmd@capbox\vbox\fi

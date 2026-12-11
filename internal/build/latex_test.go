@@ -1179,3 +1179,150 @@ func TestLongTableAfterRunInHeading(t *testing.T) {
 		})
 	}
 }
+
+// 分割しない表（tabular・tabularx）のセルの脚注の文も、ページの下に出す（箇条書きの項目の最初の表、表のセルの中の表、
+// 脚注の中の表）。番号の順に並び、リンクの行き先があり、行送りは本文の脚注と同じ
+func TestUnsplitTableFootnotes(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	if _, err := exec.LookPath("pdfinfo"); err != nil {
+		t.Skip("pdfinfo がありません")
+	}
+	long := strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 8)
+	// セルの中に表のあるグリッド表（外側の表は longtable、内側の表は tabular）
+	grid := strings.Join([]string{
+		"+------------------------------+-----+",
+		"| そと                         | B   |",
+		"+==============================+=====+",
+		"| そとのせる[^o]               | x   |",
+		"|                              |     |",
+		"| +----------------+--------+  |     |",
+		"| | ないA          | ないB  |  |     |",
+		"| +================+========+  |     |",
+		"| | なか[^i]       | y      |  |     |",
+		"| +----------------+--------+  |     |",
+		"+------------------------------+-----+",
+	}, "\n")
+	text := "本文[^a]。\n\n- | 列A | 列B |\n  |---|---|\n  | 箇条[^l] | え |\n\n" + grid + "\n\nあと[^f]。\n\n" +
+		"[^a]: ほんぶん" + long + "\n\n[^l]: かじょう" + long + "\n\n[^o]: そとのせるのちゅう。\n\n[^i]: うちのせるのちゅう。\n\n" +
+		"[^f]: ちゅうのなかにひょう。\n\n    | x | y |\n    |---|---|\n    | ひょう^[ひょうのなかのちゅう。] | d |\n"
+	want := []string{"ほんぶん", "かじょう", "そとのせるのちゅう。", "うちのせるのちゅう。", "ちゅうのなかにひょう。", "ひょうのなかのちゅう。"}
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-layout", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 脚注の文が、番号の順に、番号と一緒に並ぶ（-layout の読み順で、空白と改行は除く）
+			flat := strings.NewReplacer(" ", "", "\n", "").Replace(string(out))
+			last := -1
+			for i, w := range want {
+				at := strings.Index(flat, fmt.Sprintf("%d%s", i+1, w))
+				if at < 0 {
+					t.Errorf("脚注 %d の文 %q がない:\n%s", i+1, w, out)
+				} else if at < last {
+					t.Errorf("脚注 %d の文 %q が、前の脚注より前にある", i+1, w)
+				} else {
+					last = at
+				}
+			}
+			dests, err := exec.Command("pdfinfo", "-dests", output).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for n := 1; n <= len(want); n++ {
+				if !strings.Contains(string(dests), fmt.Sprintf(`"Hfootnote.%d"`, n)) {
+					t.Errorf("脚注 %d のリンクの行き先がない:\n%s", n, dests)
+				}
+			}
+			// 箇条書きの表の脚注の文の行送りが、本文の脚注と同じ
+			box, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)<`)
+			names := []string{"ほんぶん", "かじょう"}
+			lines := map[string][]float64{}
+			cur := ""
+			for _, m := range word.FindAllStringSubmatch(string(box), -1) {
+				y, _ := strconv.ParseFloat(m[1], 64)
+				found := false
+				for _, name := range names {
+					if strings.HasPrefix(m[2], name) {
+						cur, found = name, true
+					}
+				}
+				if cur == "" || !found && !strings.Contains(m[2], "ながいきゃくちゅう") {
+					continue
+				}
+				if n := len(lines[cur]); n == 0 || y-lines[cur][n-1] > 3 {
+					lines[cur] = append(lines[cur], y)
+				}
+			}
+			for _, name := range names {
+				if len(lines[name]) < 3 {
+					t.Fatalf("脚注の文の行が足りない（%s：%v）", name, lines[name])
+				}
+			}
+			body := lines["ほんぶん"][1] - lines["ほんぶん"][0]
+			if d := lines["かじょう"][1] - lines["かじょう"][0] - body; d < -0.3 || d > 0.3 {
+				t.Errorf("表の脚注の行送り（%.1fpt）が本文の脚注（%.1fpt）と違う", lines["かじょう"][1]-lines["かじょう"][0], body)
+			}
+		})
+	}
+}
+
+// 分割する表のセルの脚注の中に、脚注のある表があるとき、脚注の番号がずれない（脚注の文の高さを測る組みで
+// 進んだ番号を戻す）。内側の表の脚注の文は、外側の脚注の文のあとに出す
+func TestTableInFootnoteOfLongTableCell(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	text := "まえ[^a]。\n\n| 列A | 列B |\n|---|---|\n| せる[^q] | い[^b] |\n| う | え |\n\nあと[^z]。\n\n" +
+		"[^a]: ちゅうえー。\n\n[^q]: ちゅうきゅー。\n\n    | x | y |\n    |---|---|\n    | ひょう^[なかのあーる。] | d^[なかのえす。] |\n\n" +
+		"[^b]: ちゅうびー。\n\n[^z]: ちゅうぜっと。\n"
+	want := []string{"ちゅうえー。", "ちゅうきゅー。", "なかのあーる。", "なかのえす。", "ちゅうびー。", "ちゅうぜっと。"}
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-layout", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			flat := strings.NewReplacer(" ", "", "\n", "").Replace(string(out))
+			last := -1
+			for i, w := range want {
+				at := strings.Index(flat, fmt.Sprintf("%d%s", i+1, w))
+				if at < 0 {
+					t.Errorf("脚注 %d の文 %q が、番号 %d と一緒にない:\n%s", i+1, w, i+1, out)
+				} else if at < last {
+					t.Errorf("脚注 %d の文 %q が、前の脚注より前にある", i+1, w)
+				} else {
+					last = at
+				}
+			}
+		})
+	}
+}

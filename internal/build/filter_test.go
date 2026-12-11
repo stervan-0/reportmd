@@ -141,7 +141,7 @@ var filterCases = []filterCase{
 	{name: "表の脚は改ページさせない", rmd: "+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+\n| 3 | 4 |\n+===+===+\n| 5 | 6 |\n+---+---+\n| 7 | 8 |\n+===+===+\n", format: "latex",
 		order: []string{"1 &", `\reportmdrulerows`, `3 & 4 \\*`, `\reportmdruleheader\noalign{\nobreak}`, `5 & 6 \\*`, `7 & 8 \\*`, `\reportmdrulebottom`, `\end{longtable}`}},
 	{name: "脚注の中の表は tabular", rmd: "本文[^1]\n\n[^1]: 脚注\n\n    | a | b |\n    |---|---|\n    | 1 | 2 |\n", format: "latex",
-		has: []string{`\begin{reportmdtablebox}`, `{\reportmdtablefont`, `\begin{tabular}`, `\end{tabular}\par}`}, hasNot: []string{"longtable", "reportmd-unsplit"}},
+		has: []string{`\begin{reportmdtablebox}`, `{\reportmdtablefont\reportmdboxnotesbegin`, `\begin{tabular}`, `\end{tabular}\reportmdboxnotesend\par}`}, hasNot: []string{"longtable", "reportmd-unsplit"}},
 	{name: "箇条書きの最初の表は tabular", rmd: "- | a | b |\n  |---|---|\n  | 1 | 2 |\n\n  続き\n\n  | c | d |\n  |---|---|\n  | 3 | 4 |\n", format: "latex",
 		count: map[string]int{`\begin{tabular}`: 1, `\begin{longtable}`: 1}, order: []string{`\begin{tabular}`, "続き", `\begin{longtable}`}, hasNot: []string{"reportmd-unsplit"}},
 	{name: "番号つき箇条書きの最初の表（キャプションつき）は tabular", rmd: "1. ::: {.reportmd-table-caption}\n   結果\n   :::\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n", format: "latex",
