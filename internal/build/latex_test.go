@@ -1231,6 +1231,12 @@ func TestTableLongFootnotesSplitAtTableEnd(t *testing.T) {
 						t.Errorf("行%d（%dページ目）と脚注の文（%dページ目）が別のページにある", r, row, note)
 					}
 				}
+				// 脚注の文を実際にページで分けている（分けた残りだけが、表のあとの段落と一緒に次のページにある）ことも確かめる。
+				// フォントの寸法などが変わって分けなくなると、この場合を確かめられないため
+				after := pageOf("あとのだんらくいち。")
+				if after < 2 || !strings.Contains(pages[after-1], "ながいきゃくちゅうのぶんしょうです。") || strings.Contains(pages[after-1], "きゃくちゅう8。") {
+					t.Errorf("脚注の文をページで分けていない（表のあとの段落は %d ページ目）", after)
+				}
 			})
 		}
 	}
