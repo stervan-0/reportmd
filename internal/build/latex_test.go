@@ -1003,7 +1003,7 @@ func TestTableFootnoteLineSpacing(t *testing.T) {
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext がありません")
 	}
-	// 脚注の文は2〜3行（5つの脚注が1ページめに余裕をもって収まるよう、長くしすぎない）
+	// 脚注の文は2行（5つの脚注が1ページめに余裕をもって収まるよう、長くしすぎない）
 	long := strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 5)
 	for _, width := range []string{"auto", "full"} {
 		t.Run(width, func(t *testing.T) {
