@@ -107,6 +107,21 @@
 \let\reportmd@restoremaxdepth\relax
 \patchcmd{\LT@start}{\maxdepth\z@}{\edef\reportmd@restoremaxdepth{\maxdepth\the\maxdepth\relax}\maxdepth\z@}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\endlongtable}{\endgraf\penalty -\LT@end@pen}{\reportmd@restoremaxdepth\endgraf\penalty -\LT@end@pen}{}{\reportmd@patchfailed{\string\endlongtable}}
+% 表の終わり（\penalty -\LT@end@pen）で、longtable はページを組み直す（box255 を戻す）が、そのページの脚注の文は
+% \footins に入ったまま残る。ページの組み立てで脚注の文を分けていた（分けた残りを次のページに送る。出力ルーチンの中では
+% \insertpenalties がその数）ときは、組み直すと、分けた残りが先頭に来て \pagegoal が脚注の全部の高さで減るので、
+% 最初の組み立てと合わない（表の最後の行が次のページに移り、その脚注の文はこのページに残る）。そのときは、組み直さずに
+% このページを出力する（脚注の文を分けるのは、ページが脚注で埋まったときなので、表のあとの行はこのページに入らない）。
+% 表の最後の脚（\LT@lastfoot）を次のページに送ったとき（上で出力し、\footins は空になる）は、longtable のとおりにする
+\def\reportmd@LTendoutput{\@tempswafalse
+  \ifnum\insertpenalties>\z@\ifvoid\footins\else\@tempswatrue\fi\fi
+  \if@tempswa
+    \setbox\@cclv\vbox{\unvbox\z@\box\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi}%
+    \@makecol\@outputpage\global\vsize\@colroom
+  \else
+    \unvbox\z@\box\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi
+  \fi}
+\patchcmd{\LT@output}{\unvbox\z@\box\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi}{\reportmd@LTendoutput}{}{\reportmd@patchfailed{\string\LT@output}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
 % 使っても入らないように空きを足して、見出しの前で改ページさせる。見出し（\reportmd@headstart から今まで。
 % 見出しのあとでページが変わっていれば（\c@page で調べる）、ページの初めから）と一緒には次のページにも入らないときは、
