@@ -1003,7 +1003,8 @@ func TestTableFootnoteLineSpacing(t *testing.T) {
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext がありません")
 	}
-	long := strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 8)
+	// 脚注の文は2〜3行（5つの脚注が1ページめに余裕をもって収まるよう、長くしすぎない）
+	long := strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 5)
 	for _, width := range []string{"auto", "full"} {
 		t.Run(width, func(t *testing.T) {
 			t.Parallel()
@@ -1026,32 +1027,46 @@ func TestTableFootnoteLineSpacing(t *testing.T) {
 				t.Fatal(err)
 			}
 			// 脚注の文の各行の上端（脚注の番号の分だけずれた語は、同じ行として数えない）
-			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)<`)
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
 			names := []string{"ほんぶん", "きゃぷしょん", "みだし", "せる", "ぴーれつ"}
 			lines := map[string][]float64{}
+			heights := map[string]float64{} // 脚注の文の最初の語の高さ（文字の大きさ）
 			cur := ""
 			for _, m := range word.FindAllStringSubmatch(string(out), -1) {
 				y, _ := strconv.ParseFloat(m[1], 64)
+				y1, _ := strconv.ParseFloat(m[2], 64)
 				found := false
 				for _, name := range names {
-					if strings.HasPrefix(m[2], name) {
+					if strings.HasPrefix(m[3], name) {
 						cur, found = name, true
+						if _, ok := heights[name]; !ok {
+							heights[name] = y1 - y
+						}
 					}
 				}
-				if cur == "" || !found && !strings.Contains(m[2], "きゃくちゅう") {
+				if cur == "" || !found && !strings.Contains(m[3], "きゃくちゅう") {
 					continue
 				}
 				if n := len(lines[cur]); n == 0 || y-lines[cur][n-1] > 3 {
 					lines[cur] = append(lines[cur], y)
 				}
 			}
-			for _, name := range names {
-				if len(lines[name]) < 3 {
-					t.Fatalf("脚注の文の行が足りない（%s：%v）", name, lines[name])
-				}
+			if len(lines["ほんぶん"]) < 2 {
+				t.Fatalf("本文の脚注の文の行が足りない（%v）", lines["ほんぶん"])
 			}
 			body := lines["ほんぶん"][1] - lines["ほんぶん"][0]
 			for _, name := range names[1:] {
+				if _, ok := heights[name]; !ok {
+					t.Errorf("表の脚注（%s）の文が1ページめにない", name)
+					continue
+				}
+				if d := heights[name] - heights["ほんぶん"]; d < -0.3 || d > 0.3 {
+					t.Errorf("表の脚注（%s）の文字の高さ（%.1fpt）が本文の脚注（%.1fpt）と違う", name, heights[name], heights["ほんぶん"])
+				}
+				if len(lines[name]) < 2 {
+					t.Errorf("表の脚注（%s）の文の行が足りない（%v）", name, lines[name])
+					continue
+				}
 				if d := lines[name][1] - lines[name][0] - body; d < -0.3 || d > 0.3 {
 					t.Errorf("表の脚注（%s）の行送り（%.1fpt）が本文の脚注（%.1fpt）と違う", name, lines[name][1]-lines[name][0], body)
 				}
