@@ -69,6 +69,8 @@ type CLI struct {
 	watchStop <-chan struct{}
 	// opener は、生成したファイルを開く処理（nil なら既定のアプリで開く）。テストで差し替える。
 	opener func(string) error
+	// runBuild は、生成の処理（nil なら build.Run）。テストで差し替える。
+	runBuild func(build.Options) (*build.Result, error)
 }
 
 // Main は os.Args を受けて終了コードを返す。
@@ -359,14 +361,18 @@ func (c *CLI) build(args []string, watch bool) int {
 			return c.reportError(input, err)
 		}
 		c.reportConfigWarnings(cfg)
-		result, err := build.Run(build.Options{
+		runBuild := c.runBuild
+		if runBuild == nil {
+			runBuild = build.Run
+		}
+		result, err := runBuild(build.Options{
 			Input: input, Output: output, Format: format, Config: cfg, KeepTemp: opts.keepTemp, WorkDir: workDir, Source: source,
 		})
 		if result != nil && result.TempDir != "" {
 			defer fmt.Fprintf(c.Stderr, "一時ファイルを残しました: %s\n", result.TempDir)
 		}
-		if watching && errors.Is(err, build.ErrOutputInUse) {
-			return c.fail(diagnostic(input, 0, "error", build.OutputInUseMessage(output, true)))
+		if errors.Is(err, build.ErrOutputInUse) {
+			return c.fail(diagnostic(input, 0, "error", outputInUseMessage(output, watching)))
 		}
 		if err != nil {
 			return c.reportError(input, err)
@@ -395,6 +401,17 @@ func (c *CLI) build(args []string, watch bool) int {
 		return c.watchLoop(input, output, configPaths, live, run)
 	}
 	return run()
+}
+
+// outputInUseMessage は、出力先をほかのアプリ（PDF ビューアーなど）が開いていて置き換えられない
+// （build.ErrOutputInUse）ときのメッセージ。watch なら、閉じたあとは入力ファイルを保存し直せばよい
+// （出力先は監視していないので、閉じただけでは生成し直さない）。
+func outputInUseMessage(output string, watching bool) string {
+	retry := "閉じてからもう一度実行してください"
+	if watching {
+		retry = "閉じてから入力ファイルをもう一度保存してください"
+	}
+	return fmt.Sprintf("%s を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、%s", filepath.Base(output), retry)
 }
 
 // readStdin は、標準入力の全体を読む（--stdin）。

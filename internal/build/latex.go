@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,17 +46,36 @@ func runLaTeX(dir, input, output, source string, reused bool) (int, error) {
 }
 
 // writePDFError は、PDF を output に書き込めなかったときのエラーを返す。
-// 既にある output への名前の変更が権限（Windows では共有違反も）で失敗したなら、ほかのアプリ
-// （PDF ビューアーなど）が output を開いているためと考えて、閉じるように知らせる
-// （Windows では、開いているファイルを置き換えられない）。
+// 既にある output への名前の変更が失敗したときは、わかる範囲で理由を示す。
+//   - output がディレクトリなら、そう示す。
+//   - Windows の共有違反、または（読み取り専用でないファイルへの）アクセス拒否なら、ほかのアプリ
+//     （PDF ビューアーなど）が output を開いているためと考えて ErrOutputInUse を返す（Windows では、
+//     開いているファイルを置き換えられない）。閉じるように知らせるメッセージは CLI が作る。
+//   - Windows のアクセス拒否で output が読み取り専用なら、そう示す。
 func writePDFError(output string, err error) error {
 	var linkErr *os.LinkError
-	if errors.As(err, &linkErr) && linkErr.Op == "rename" && (errors.Is(err, fs.ErrPermission) || isSharingViolation(err)) {
-		if _, statErr := os.Stat(output); statErr == nil {
-			return &Error{Message: OutputInUseMessage(output, false), Err: ErrOutputInUse}
+	if errors.As(err, &linkErr) && linkErr.Op == "rename" {
+		if info, statErr := os.Stat(output); statErr == nil {
+			switch {
+			case info.IsDir():
+				return &Error{Message: fmt.Sprintf("%s はディレクトリなので、PDF を書き込めません", filepath.Base(output))}
+			case isSharingViolation(err):
+				return outputInUseError(err)
+			case isAccessDenied(err):
+				if info.Mode().Perm()&0o200 == 0 {
+					return &Error{Message: fmt.Sprintf("%s は読み取り専用なので、上書きできません", filepath.Base(output))}
+				}
+				return outputInUseError(err)
+			}
 		}
 	}
 	return &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err)}
+}
+
+// outputInUseError は、出力先をほかのアプリが開いていて置き換えられないときのエラー。
+// Message は CLI を通さずに使ったとき向けで、CLI は ErrOutputInUse を見てメッセージを作り直す。
+func outputInUseError(err error) error {
+	return &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err), Err: ErrOutputInUse}
 }
 
 func latexUntilStable(dir, input, source string) (int, error) {

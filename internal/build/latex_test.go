@@ -69,24 +69,16 @@ func TestWritePDFError(t *testing.T) {
 		return &os.LinkError{Op: "rename", Old: tmp, New: dst, Err: errno}
 	}
 
-	// 開いている PDF を置き換えられない：閉じるように知らせる
-	want := "test.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"
-	for name, err := range map[string]error{
-		"EACCES": rename(output, syscall.EACCES),
-		"EPERM":  rename(output, syscall.EPERM),
-		"包んだエラー": fmt.Errorf("copy: %w", rename(output, syscall.EACCES)),
-	} {
-		got := writePDFError(output, err)
-		if got.Error() != want || !errors.Is(got, ErrOutputInUse) {
-			t.Errorf("%s:\n%q\nwant\n%q", name, got, want)
-		}
-	}
-	// 出力先がまだない、または権限以外のエラーなら、元のエラーを示す
+	// 権限のエラーだけでは、ほかのアプリが開いているとはしない（それを判定するのは Windows だけ。
+	// Windows での判定は inuse_windows_test.go）。出力先がない、権限以外のエラーなども、元のエラーを示す
 	missing := filepath.Join(dir, "none.pdf")
 	for name, c := range map[string]struct {
 		output string
 		err    error
 	}{
+		"EACCES": {output, rename(output, syscall.EACCES)},
+		"EPERM":  {output, rename(output, syscall.EPERM)},
+		"包んだエラー": {output, fmt.Errorf("copy: %w", rename(output, syscall.EACCES))},
 		"出力先がない": {missing, rename(missing, syscall.EACCES)},
 		"権限以外":   {output, rename(output, syscall.EXDEV)},
 		"一時ファイル": {output, &fs.PathError{Op: "open", Path: tmp, Err: syscall.EACCES}},
@@ -96,11 +88,14 @@ func TestWritePDFError(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
-}
 
-func TestOutputInUseMessage(t *testing.T) {
-	if got := OutputInUseMessage("/work/test.pdf", true); !strings.HasPrefix(got, "test.pdf を上書きできません。") || !strings.HasSuffix(got, "閉じてから入力ファイルをもう一度保存してください") {
-		t.Errorf("watch: %q", got)
+	// 出力先がディレクトリなら、そう示す
+	sub := filepath.Join(dir, "sub.pdf")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := writePDFError(sub, rename(sub, syscall.EISDIR)); got.Error() != "sub.pdf はディレクトリなので、PDF を書き込めません" || errors.Is(got, ErrOutputInUse) {
+		t.Errorf("ディレクトリ: %q", got)
 	}
 }
 

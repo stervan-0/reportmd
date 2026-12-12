@@ -10,8 +10,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"reportmd/internal/build"
 )
 
 // syncBuffer は、監視中のゴルーチンからも安全に書き込めるバッファ。
@@ -600,6 +603,71 @@ func TestWatchRebuildsOnChange(t *testing.T) {
 	}
 	data, _ := os.ReadFile(output)
 	contains(t, "HTML", string(data), "直した本文")
+}
+
+// outputInUse は、1回目だけ、出力先をほかのアプリが開いていて置き換えられない（build.ErrOutputInUse）
+// として失敗し、2回目からは生成できたとする生成の処理（Windows でなくても、CLI の分岐を確かめられるように）。
+func outputInUse() (func(build.Options) (*build.Result, error), *atomic.Int32) {
+	var calls atomic.Int32
+	return func(o build.Options) (*build.Result, error) {
+		if calls.Add(1) == 1 {
+			return nil, &build.Error{Message: "PDF を書き込めません（rename: Access is denied.）", Err: build.ErrOutputInUse}
+		}
+		return &build.Result{Output: o.Output}, nil
+	}, &calls
+}
+
+func TestBuildOutputInUse(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	var out, errOut syncBuffer
+	runBuild, _ := outputInUse()
+	c := &CLI{Stdout: &out, Stderr: &errOut, runBuild: runBuild}
+	if code := c.Run([]string{"build", input}); code != 1 {
+		t.Fatalf("1 を返す: %s", errOut.String())
+	}
+	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"
+	contains(t, "エラー", errOut.String(), want)
+}
+
+func TestWatchOutputInUse(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	var out, errOut syncBuffer
+	stop := make(chan struct{})
+	done := make(chan int)
+	runBuild, calls := outputInUse()
+	c := &CLI{Stdout: &out, Stderr: &errOut, watchStop: stop, runBuild: runBuild}
+	go func() { done <- c.Run([]string{"watch", input}) }()
+
+	waitFor := func(cond func() bool) bool {
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if cond() {
+				return true
+			}
+		}
+		return false
+	}
+	// 閉じてから入力ファイルを保存し直すように知らせて、監視を続ける
+	if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
+		t.Fatalf("監視を始める: %s", errOut.String())
+	}
+	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"
+	contains(t, "エラー", errOut.String(), want)
+
+	// 保存し直したら、生成し直す
+	time.Sleep(20 * time.Millisecond)
+	writeFile(t, dir, "report.reportmd", "保存し直した本文\n")
+	if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
+		t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())
+	}
+	close(stop)
+	if code := <-done; code != 0 {
+		t.Errorf("止めたら 0 を返す")
+	}
+	if n := calls.Load(); n != 2 {
+		t.Errorf("生成は2回: %d", n)
+	}
 }
 
 // --- --stdin --------------------------------------------------------------
