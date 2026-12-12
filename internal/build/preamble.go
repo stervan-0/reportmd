@@ -20,8 +20,6 @@ const baselineRatio = 1.2
 
 var paperOptions = map[string]string{"a4": "a4paper", "a5": "a5paper", "b5": "b5paper", "letter": "letterpaper"}
 
-var tablePositionEnvs = map[string]string{"center": "center", "left": "flushleft"}
-
 type headingVars struct {
 	Name, Indent, Size, Leading string
 	Level                       int
@@ -43,7 +41,8 @@ type preambleVars struct {
 	HeadingBefore, HeadingAfter string
 	HeadingRules                bool // 下の線を引く見出しがあるか
 
-	TablePositionEnv             string
+	TableCentered                bool
+	TableRowsRule                string
 	TableFontSize, TableBaseline string
 	TableCellPadding             string
 	TableRowSpacing              string
@@ -119,7 +118,8 @@ func Preamble(cfg *config.Config) string {
 	if cfg.Table.FontSize != nil {
 		tableSize = points(*cfg.Table.FontSize)
 	}
-	vars.TablePositionEnv = tablePositionEnvs[cfg.Table.Position]
+	vars.TableCentered = cfg.Table.Position != "left"
+	vars.TableRowsRule = cfg.Rule("rows")
 	vars.TableFontSize = number(tableSize)
 	vars.TableBaseline = number(tableSize * baselineRatio)
 	vars.TableCellPadding = cfg.Table.CellPadding

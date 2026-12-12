@@ -9,7 +9,7 @@
 --   .reportmd-center          ->  中央揃え（center）
 --   .reportmd-figure          ->  図（番号とキャプションを付ける）
 --   .reportmd-table-caption   ->  直後の表に、番号とキャプションを付ける
---   表（LaTeX）               ->  tabular に組む（書式はプリアンブルの命令で決める）
+--   表（LaTeX）               ->  longtable に組む（書式はプリアンブルの命令で決める）
 --   独立した数式（$$）        ->  右端に通し番号 (1) を付ける（.reportmd-equation の目印で
 --                                 参照用の名前・番号なしを指定）
 --   @名前（引用）             ->  名前を付けた図表・数式の「図1」「表2」「式(1)」。
@@ -742,7 +742,7 @@ end
 -- 表の組版（LaTeX）
 -- ---------------------------------------------------------------------
 --
--- Pandoc 標準の longtable は使わず、tabular に組む。書式（罫線の有無と太さ、
+-- Pandoc 標準の longtable の書き方は使わず、ここで longtable に組む。書式（罫線の有無と太さ、
 -- 文字サイズ、行の高さ、セルの余白、見出しの太字）は、preamble.tex.tmpl が
 -- 設定から定義する命令（\reportmdruletop など）で決める。
 -- 使わない罫線は空の命令になるので、ここでは常に同じ形で出力すればよい。
@@ -783,13 +783,19 @@ local function fill_widths(defs)
   end
 end
 
--- 列の書式。幅の指定がある列は、折り返す p 列にする（揃えは保つ）
-local function core_spec(letter, width, ncols)
+-- 列の書式。幅の指定がある列は、折り返す p 列にする（揃えは保つ）。列の幅は、本文の幅から列の余白と縦の罫線の
+-- 太さを引いた残りを割り振る（罫線の分を引かないと、罫線のある表が本文の幅からはみ出す）
+local function core_spec(letter, width, ncols, span)
   if width == nil then
     return letter
   end
-  return string.format('>{%s\\arraybackslash}p{(\\linewidth - %d\\tabcolsep) * \\real{%.4f}}',
-    RAGGED[letter], 2 * ncols, width)
+  local inner = ''
+  -- 複数の列にまたがるセルは、またいだ列の間の余白と罫線の分も広げる
+  if span and span > 1 then
+    inner = string.format(' + %d\\tabcolsep + %d\\reportmdvrulewidth', 2 * (span - 1), span - 1)
+  end
+  return string.format('>{%s\\arraybackslash}p{(\\linewidth - %d\\tabcolsep - %d\\reportmdvrulewidth - 2\\reportmdvsidewidth) * \\real{%.4f}%s}',
+    RAGGED[letter], 2 * ncols, ncols - 1, width, inner)
 end
 
 -- 本文幅いっぱいに広げる表（tabularx）にするか。
@@ -827,8 +833,12 @@ local function multicolumn_spec(col, span, ncols, core)
 end
 
 -- セルの内容を LaTeX にする。段落の区切りは、p 列なら \par、それ以外は空白にする
-local function cell_latex(cell, paragraphs)
-  local tex = pandoc.write(pandoc.Pandoc(cell.contents), 'latex')
+local function cell_latex(cell, paragraphs, without_notes)
+  local contents = cell.contents
+  if without_notes then
+    contents = pandoc.Blocks(contents):walk({ Note = function() return {} end })
+  end
+  local tex = pandoc.write(pandoc.Pandoc(contents), 'latex')
   tex = tex:gsub('^%s+', ''):gsub('%s+$', '')
   return (tex:gsub('\n%s*\n', paragraphs and '\\par ' or ' '))
 end
@@ -845,9 +855,21 @@ local function spanned_width(defs, col, span)
   return total
 end
 
+-- ブロックの中に脚注があるか
+local function has_note(blocks)
+  local found = false
+  pandoc.Blocks(blocks):walk({ Note = function(note)
+    found = true
+    return note
+  end })
+  return found
+end
+
 -- 1行分を「a & b & c \\」にする。
 -- 縦に結合されたセル（row_span）の下の行には、空のセルを補う。
-local function render_row(row, defs, pending, is_header)
+-- without_notes なら、セルの中の脚注を外す（longtable で、くり返す見出し行の脚注を二重に数えないため）。
+-- collect_notes なら、脚注のあるセルで、脚注の文を集めておく（\reportmdcollectnotes。longtable の最初の見出し行）。
+local function render_row(row, defs, pending, is_header, without_notes, collect_notes)
   local ncols = #defs
   local parts = {}
   local cells = row.cells
@@ -880,13 +902,16 @@ local function render_row(row, defs, pending, is_header)
           override = true
         end
         local width = spanned_width(defs, col, span)
-        local text = cell_latex(cell, width ~= nil)
+        local text = cell_latex(cell, width ~= nil, without_notes)
         if is_header then
           text = '\\reportmdtablehead{' .. text .. '}'
         end
+        if collect_notes and has_note(cell.contents) then
+          text = '\\reportmdcollectnotes' .. text
+        end
         if span > 1 or override or letter ~= def.letter then
           text = string.format('\\multicolumn{%d}{%s}{%s}', span,
-            multicolumn_spec(col, span, ncols, core_spec(letter, width, ncols)), text)
+            multicolumn_spec(col, span, ncols, core_spec(letter, width, ncols, span)), text)
         end
         parts[#parts + 1] = text
         col = col + span
@@ -896,46 +921,185 @@ local function render_row(row, defs, pending, is_header)
   return table.concat(parts, ' & ') .. ' \\\\'
 end
 
--- 表全体を tabular（width が full なら tabularx）の LaTeX にする
+-- 表の見出し（上端の線・見出し行・見出しの下の線）の行。
+local function latex_head(tbl, defs, pending, without_notes, collect_notes)
+  local head = { '\\reportmdruletop' }
+  for _, row in ipairs(tbl.head.rows) do
+    head[#head + 1] = render_row(row, defs, pending, true, without_notes, collect_notes)
+  end
+  if #tbl.head.rows > 0 then
+    head[#head + 1] = '\\reportmdruleheader'
+  end
+  return head
+end
+
+-- 表の本文（本文の行と、表の脚の行）の行。下端の線は含めない。
+-- 次の行の間では改ページしない（行の終わりを \\* にし、行の間の線のあとにも \nobreak を置く）。
+--   - 最初の2行の間と最後の2行の間（1行だけが別のページに残らないように。本文が3行以下の表は分割しない）
+--   - 縦に結合したセル（row_span）の行の間（結合したセルの内容は、最初の行にしか出ないため）
+--   - 表の脚の行と、その直前の行の間
+-- 表の最後の行も \\* で終える（このあとに置く下端の線・キャプションと、別のページにならないように）。
+local function latex_body(tbl, defs, pending)
+  local body_rows = {}
+  for _, b in ipairs(tbl.bodies) do
+    for _, row in ipairs(b.head) do
+      body_rows[#body_rows + 1] = row
+    end
+    for _, row in ipairs(b.body) do
+      body_rows[#body_rows + 1] = row
+    end
+  end
+  local body = {}
+  local merged_until = 0 -- 縦に結合したセルが続く最後の行
+  for i, row in ipairs(body_rows) do
+    if i > 1 then
+      local keep = i == 2 or i == #body_rows or i <= merged_until
+      if keep then
+        body[#body] = body[#body] .. '*'
+      end
+      body[#body + 1] = '\\reportmdrulerows' .. (keep and '\\noalign{\\nobreak}' or '') -- 本文の行の間の線
+    end
+    for _, cell in ipairs(row.cells) do
+      merged_until = math.max(merged_until, i + cell.row_span - 1)
+    end
+    body[#body + 1] = render_row(row, defs, pending, false)
+  end
+
+  if #tbl.foot.rows > 0 then
+    if #body > 0 then
+      body[#body] = body[#body] .. '*'
+    end
+    body[#body + 1] = '\\reportmdruleheader\\noalign{\\nobreak}'
+    for _, row in ipairs(tbl.foot.rows) do
+      body[#body + 1] = render_row(row, defs, pending, false) .. '*'
+    end
+  elseif #body > 0 then
+    body[#body] = body[#body] .. '*'
+  end
+  return body
+end
+
+-- 表全体を longtable（width が full なら xltabular）の LaTeX にする。
+-- 1ページに収まらない表は、ページをまたいで分割し、続きのページでも見出しをくり返す
+-- （くり返す見出し行からは、脚注を外す）。
+-- 分割したページの下端には下端の線を引く（\endfoot。\reportmdtablebreakfoot は、行の間の線と重ねるための空き）。
+-- 表の最後の下端の線とキャプションは、\endlastfoot にせず、最後の行と改ページさせずに続ける
+-- （\endlastfoot が \endfoot より高いと、longtable は最後の行と別のページに置くことがあるため）。
+-- caption_position が 'top' なら、表の前に組んだキャプション（\reportmdcaptionbegin）を、最初のページの見出しの上に置く。
+-- 'bottom' なら、表の最後の行でキャプションを組む。そのため、表の LaTeX を、キャプションの前と後ろの2つに分けて返す
+-- （'bottom' でなければ、2つめは表の終わりだけ）。キャプションは表と別のページにならない。
+local function latex_longtable(tbl, caption_position)
+  local defs = column_defs(tbl)
+  if settings.table_width == 'full' then
+    fill_widths(defs)
+  end
+  local pending = {}
+  local head = latex_head(tbl, defs, pending, false, true)
+  local repeated = latex_head(tbl, defs, {}, true)
+  local body = latex_body(tbl, defs, pending)
+  local ncols = #defs
+  local stretch = use_tabularx(defs)
+  local spec = tabular_spec(defs, stretch)
+
+  local lines = {}
+  if stretch then
+    lines[1] = '\\begin{xltabular}{\\linewidth}{' .. spec .. '}'
+  else
+    lines[1] = '\\begin{longtable}{' .. spec .. '}'
+  end
+  local function add(list)
+    for _, line in ipairs(list) do
+      lines[#lines + 1] = line
+    end
+  end
+  if caption_position == 'top' then
+    lines[#lines + 1] = '\\reportmdcaptiontop{' .. ncols .. '}'
+  end
+  add(head)
+  lines[#lines + 1] = '\\endfirsthead'
+  add(repeated)
+  lines[#lines + 1] = '\\endhead'
+  lines[#lines + 1] = '\\reportmdtablebreakfoot\\reportmdrulebottom'
+  lines[#lines + 1] = '\\endfoot'
+  lines[#lines + 1] = '\\endlastfoot'
+  lines[#lines + 1] = '\\reportmdtablenotes' -- 見出し行・上のキャプションの脚注の文（見出しの中では出力されない）
+  add(body)
+  lines[#lines + 1] = '\\reportmdrulebottom'
+  local after = '\n'
+  if caption_position == 'bottom' then
+    lines[#lines + 1] = '\\noalign{\\nobreak}\\reportmdcaptionbottom{' .. ncols .. '}'
+    after = '\\reportmdcaptionbottomend\n'
+  end
+  after = after .. (stretch and '\\end{xltabular}' or '\\end{longtable}') .. '\\reportmdtableend}'
+  return '{\\reportmdtablestyle\n' .. table.concat(lines, '\n'), after
+end
+
+-- 文字をそのまま読む命令（\verb・fancyvrb の \Verb・\lstinline など）。命令の引数の中では使えない
+local VERBATIM_COMMANDS = { 'verb', 'lstinline', 'mintinline', 'path' }
+
+local function verbatim_command(text)
+  local lower = text:lower()
+  for _, name in ipairs(VERBATIM_COMMANDS) do
+    if lower:find('\\' .. name .. '%f[^%a]') then
+      return true
+    end
+  end
+  return false
+end
+
+-- キャプションを、表の中の行（箱）で組めないか。脚注の中のコードブロック（Verbatim）は、脚注の文を集めると組めない。
+-- 下のキャプションの \verb などは、xltabular（表の全体を命令の引数として読む）の中では組めない
+-- （width full の言語名付きの文中のコードも、空白が詰まる）。
+-- このときは、分割しない表として、キャプションを本文の段落で組む
+local function caption_needs_plain(caption, position)
+  local found = false
+  pandoc.Inlines(caption):walk({
+    Note = function(note)
+      pandoc.Blocks(note.content):walk({ CodeBlock = function(block)
+        found = true
+        return block
+      end })
+      return note
+    end,
+    RawInline = function(raw)
+      if position == 'bottom' and verbatim_command(raw.text) then
+        found = true
+      end
+      return raw
+    end,
+    -- 言語名付きの文中のコードは、Pandoc が \VERB（文字をそのまま読む命令）にする。xltabular の中では、
+    -- 続いた空白が1つに詰まる
+    Code = function(code)
+      if position == 'bottom' and settings.table_width == 'full' and #code.classes > 0 then
+        found = true
+      end
+      return code
+    end,
+  })
+  return found
+end
+
+-- longtable にしない表に付ける印（mark_unsplit_tables）
+local UNSPLIT = 'reportmd-unsplit'
+
+-- longtable にしない表（脚注の中・セルの中・リストの項目の最初の表。mark_unsplit_tables）は、
+-- これまでどおり tabular（width が full なら tabularx）に組み、ページをまたがない。
 local function latex_tabular(tbl)
   local defs = column_defs(tbl)
   if settings.table_width == 'full' then
     fill_widths(defs)
   end
   local pending = {}
-  local lines = { '\\reportmdruletop' }
-
-  for _, row in ipairs(tbl.head.rows) do
-    lines[#lines + 1] = render_row(row, defs, pending, true)
+  local head = latex_head(tbl, defs, pending, false)
+  local body = latex_body(tbl, defs, pending)
+  local lines = {}
+  for _, line in ipairs(head) do
+    lines[#lines + 1] = line
   end
-  if #tbl.head.rows > 0 then
-    lines[#lines + 1] = '\\reportmdruleheader'
-  end
-
-  local body_rows = {}
-  for _, body in ipairs(tbl.bodies) do
-    for _, row in ipairs(body.head) do
-      body_rows[#body_rows + 1] = row
-    end
-    for _, row in ipairs(body.body) do
-      body_rows[#body_rows + 1] = row
-    end
-  end
-  for i, row in ipairs(body_rows) do
-    if i > 1 then
-      lines[#lines + 1] = '\\reportmdrulerows' -- 本文の行の間の線
-    end
-    lines[#lines + 1] = render_row(row, defs, pending, false)
-  end
-
-  if #tbl.foot.rows > 0 then
-    lines[#lines + 1] = '\\reportmdruleheader'
-    for _, row in ipairs(tbl.foot.rows) do
-      lines[#lines + 1] = render_row(row, defs, pending, false)
-    end
+  for _, line in ipairs(body) do
+    lines[#lines + 1] = line
   end
   lines[#lines + 1] = '\\reportmdrulebottom'
-
   local stretch = use_tabularx(defs)
   local spec = tabular_spec(defs, stretch)
   local open, close = '\\begin{tabular}{' .. spec .. '}', '\\end{tabular}'
@@ -943,13 +1107,12 @@ local function latex_tabular(tbl)
     open = '\\begin{tabularx}{\\linewidth}{' .. spec .. '}'
     close = '\\end{tabularx}'
   end
-  return '{\\reportmdtablestyle\n' .. open .. '\n' .. table.concat(lines, '\n') .. '\n' .. close .. '\\par}'
+  return '{\\reportmdtablefont\n' .. open .. '\n' .. table.concat(lines, '\n') .. '\n' .. close .. '\\par}'
 end
 
--- LaTeX：表とキャプションを、設定の位置（中央・左）にまとめて置く。
+-- longtable にしない表：表とキャプションを、設定の位置（中央・左）にまとめて置く。
 -- キャプションと表の間には本文の半行ぶんの空きを入れ、ページが分かれないようにする。
--- caption が nil なら、表だけを置く。
-local function latex_table(tbl, caption, position)
+local function latex_unsplit_table(tbl, caption, position)
   local body = pandoc.RawBlock('latex', latex_tabular(tbl))
   local gap = pandoc.RawBlock('latex', '\\par\\nopagebreak[4]\\vspace{0.5\\baselineskip}')
   local blocks = pandoc.List({ pandoc.RawBlock('latex', '\\begin{reportmdtablebox}') })
@@ -962,6 +1125,35 @@ local function latex_table(tbl, caption, position)
   end
   blocks:insert(pandoc.RawBlock('latex', '\\end{reportmdtablebox}'))
   return blocks
+end
+
+-- LaTeX：表とキャプションを、設定の位置（中央・左）に置く（配置は preamble.tex.tmpl の \LTleft・\LTright）。
+-- キャプションは、表の前に本文の書式で箱に組んでおき（\reportmdcaptionbegin・\reportmdcaptionend）、表の中の行に置く。
+-- キャプションと表の間には本文の半行ぶんの空きを入れる。caption が nil なら、表だけを置く。
+local function latex_table(tbl, caption, position)
+  if has_class(tbl, UNSPLIT) then
+    return latex_unsplit_table(tbl, caption, position)
+  end
+  if caption ~= nil and caption_needs_plain(caption, position) then
+    return latex_unsplit_table(tbl, caption, position)
+  end
+  if caption == nil then
+    position = nil
+  end
+  local before, after = latex_longtable(tbl, position)
+  local inlines = pandoc.List({})
+  if position == 'top' then
+    inlines:insert(pandoc.RawInline('latex', '\\reportmdcaptionbegin{t}'))
+    inlines:extend(caption)
+    inlines:insert(pandoc.RawInline('latex', '\\reportmdcaptionend\n' .. before))
+  else
+    inlines:insert(pandoc.RawInline('latex', before))
+  end
+  if position == 'bottom' then
+    inlines:extend(caption)
+  end
+  inlines:insert(pandoc.RawInline('latex', after))
+  return pandoc.List({ pandoc.Plain(inlines) })
 end
 
 -- Pandoc 標準のキャプション（: タイトル）。なければ nil
@@ -1736,6 +1928,143 @@ local function add_notes(doc)
   return doc
 end
 
+-- LaTeX で longtable にしない表に印（reportmd-unsplit）を付ける。これらの表は、これまでどおり
+-- tabular に組み、ページをまたいで分割しない。
+--   - 脚注の中の表（脚注の中では分割できず、位置も崩れる）
+--   - 表のセルの中の表（longtable は入れ子にできない）
+--   - 箇条書き・番号付きリスト・定義リストの項目の最初の表（longtable では、項目の記号が表の横に出ない。mark_leading_table）
+local function mark_unsplit(tbl)
+  if not has_class(tbl, UNSPLIT) then
+    tbl.classes:insert(UNSPLIT)
+  end
+  return tbl
+end
+
+local FLUSH_LABEL = '\\reportmdflushlabel'
+
+-- 段落に、見える文字（文字・文中のコード・数式）があるか。画像の代替テキストと脚注の中は数えない
+local function has_visible_text(inlines)
+  local found = false
+  pandoc.Inlines(inlines):walk({
+    traverse = 'topdown',
+    Image = function(image)
+      return image, false
+    end,
+    Note = function(note)
+      return note, false
+    end,
+    Str = function(str)
+      found = true
+      return str
+    end,
+    Code = function(code)
+      found = true
+      return code
+    end,
+    Math = function(math)
+      found = true
+      return math
+    end,
+  })
+  return found
+end
+
+-- 項目（ブロックの並び）の最初の表（![t:...] の見出しのあとの表を含む）に印を付ける。
+-- longtable は段落を始めないので、項目の記号を表の横に出せない（記号の箱が残る）。そのため、
+-- 確実に段落を始める（項目の記号を使い切る）ブロックより前にある表を、すべて最初の表とみなす。
+-- 図（浮動体）・生のブロック・見える文字のない段落などは、段落を始めないことがあるので飛ばす。
+-- 引用や Div の中も同じように調べる。2つ目の値は、項目の記号を使い切ったか。
+-- nested は、項目そのものではなく、その中の引用や Div のブロックの並びのとき
+local function mark_leading_table(item, nested)
+  for i, block in ipairs(item) do
+    if block.t == 'Table' then
+      mark_unsplit(block)
+      return item, true
+    elseif block.t == 'Div' and has_class(block, 'reportmd-table-caption') then
+      if item[i + 1] ~= nil and item[i + 1].t == 'Table' then
+        mark_unsplit(item[i + 1])
+      end
+      return item, true
+    elseif block.t == 'BlockQuote' or block.t == 'Div' then
+      local content, used = mark_leading_table(block.content, true)
+      block.content = content
+      item[i] = block
+      -- クラスの付いた Div は、変換のあと浮動体などになることがあるので、使い切ったとはみなさない
+      if used and (block.t == 'BlockQuote' or #block.classes == 0) then
+        return item, true
+      end
+    elseif (block.t == 'Para' or block.t == 'Plain') and has_visible_text(block.content) then
+      return item, true
+    elseif block.t == 'Header' and block.level >= 4 then
+      -- \paragraph・\subparagraph（後ろの段落の行頭に置く見出し）は、\everypar を置き換えるので、
+      -- 項目の記号がまだ出ていないと、記号が消え、次の \item で LaTeX のエラーになる。
+      -- 見出しの前で、記号がまだ出ていなければ記号の行を出す（項目の最初の見出しは、Pandoc が \item ~ で出す。
+      -- 引用の中の見出しは Pandoc が \mbox{} を出すので、mark_unsplit_tables があとで取り除く）
+      if nested or i > 1 then
+        table.insert(item, i, pandoc.RawBlock('latex', FLUSH_LABEL))
+      end
+      return item, true
+    elseif block.t == 'Header' or block.t == 'BulletList' or block.t == 'OrderedList'
+        or block.t == 'DefinitionList' or block.t == 'LineBlock' or block.t == 'HorizontalRule' then
+      return item, true
+    end
+  end
+  return item, false
+end
+
+local function mark_first_table(item)
+  return (mark_leading_table(item))
+end
+
+local function mark_list_items(list)
+  local items = pandoc.List()
+  for _, item in ipairs(list.content) do
+    items:insert(mark_first_table(item))
+  end
+  list.content = items
+  return list
+end
+
+local function mark_unsplit_tables(doc)
+  if not FORMAT:match('latex') then
+    return doc
+  end
+  local inner = { Table = mark_unsplit }
+  doc = doc:walk({
+    Note = function(note)
+      return note:walk(inner)
+    end,
+    Table = function(tbl)
+      return tbl:walk(inner) -- セルの中の表（tbl 自身はたどらない）
+    end,
+    BulletList = mark_list_items,
+    OrderedList = mark_list_items,
+    DefinitionList = function(list)
+      local items = pandoc.List()
+      for _, pair in ipairs(list.content) do
+        local definitions = pandoc.List()
+        for _, definition in ipairs(pair[2]) do
+          definitions:insert(mark_first_table(definition))
+        end
+        items:insert({ pair[1], definitions })
+      end
+      list.content = items
+      return list
+    end,
+  })
+  -- 引用の中の段落の見出しの前には、Pandoc が \mbox{} を出して項目の記号を出すので、
+  -- \reportmdflushlabel（mark_leading_table）は要らない（あると空の行が1行増える）。
+  -- 項目の中の引用は、外側の項目をたどるときに足すので、すべてたどったあとで取り除く
+  local flush = { RawBlock = function(raw)
+    if raw.format == 'latex' and raw.text == FLUSH_LABEL then
+      return {}
+    end
+  end }
+  return doc:walk({ BlockQuote = function(quote)
+    return quote:walk(flush)
+  end })
+end
+
 -- 設定を読み、図表・数式の名前と番号の対応を作る走査を先に行い、そのあとで変換の走査を行う。
 return {
   {
@@ -1744,6 +2073,7 @@ return {
       read_cover(meta)
     end,
     Pandoc = function(doc)
+      doc = mark_unsplit_tables(doc)
       collect_labels(doc)
       doc = number_equations(doc)
       return prepare_bibliography(doc)

@@ -24,7 +24,7 @@
 \newfontfamily\reportmdheadlatin{ {{- .HeadingFont -}} }{{if .HeadingBold}}[AutoFakeBold=2.5]{{end}}
 \newCJKfontfamily\reportmdheadcjk{ {{- .HeadingFont -}} }{{if .HeadingBold}}[AutoFakeBold=2.5]{{end}}
 \makeatletter
-\newcommand{\reportmdheading}[2]{\reportmdheadlatin\reportmdheadcjk{{if .HeadingBold}}\bfseries{{end}}\fontsize{#1}{#2}\selectfont}
+\newcommand{\reportmdheading}[2]{\reportmdheadlatin\reportmdheadcjk{{if .HeadingBold}}\bfseries{{end}}\fontsize{#1}{#2}\selectfont\reportmd@headfirstline}
 \renewcommand{\@seccntformat}[1]{\csname the#1\endcsname\hspace{1em}}
 {{- if .HeadingRules}}
 % 見出しの下の線（#1：文字との間、#2：太さ、#3：\@startsection が続けて書く見出しの本体）。
@@ -35,12 +35,151 @@
 \renewcommand{\ {{- .Name -}} }{\@startsection{ {{- .Name -}} }{ {{- .Level -}} }{ {{- .Indent -}} pt}{ {{- $.HeadingBefore -}} pt}{ {{- $.HeadingAfter -}} pt}{\reportmdheading{ {{- .Size -}} pt}{ {{- .Leading -}} pt}{{if .Rule}}\reportmdheadingrule{ {{- .RuleGap -}} pt}{ {{- .Rule -}} pt}{{end}}}}
 {{- end}}
 \makeatother
-% --- 表（filter.lua が tabular に組み、ここで定義した命令で書式を決める） ---
+% --- 表（filter.lua が longtable に組み、ここで定義した命令で書式を決める） ---
+% 1ページに収まらない表は、ページをまたいで分割し、続きのページでも見出しをくり返す。
 \usepackage{array}
 \usepackage{calc}
 \usepackage{tabularx}
-\newenvironment{reportmdtablebox}{\begin{ {{- .TablePositionEnv -}} }}{\end{ {{- .TablePositionEnv -}} }}
-\newcommand{\reportmdtablestyle}{\linespread{1}\fontsize{ {{- .TableFontSize -}} pt}{ {{- .TableBaseline -}} pt}\selectfont\setlength{\tabcolsep}{ {{- .TableCellPadding -}} }\renewcommand{\arraystretch}{ {{- .TableRowSpacing -}} }}
+\usepackage{longtable}
+\usepackage{etoolbox}
+\makeatletter
+% 見出しの直後の表は、見出しと別のページにしない。表の前で改ページせず（\nobreak と \penalty\@M。
+% 見出しのあとの \label の書き出しに続く空きでも、改ページできてしまうため）、
+% 表の最初の部分がページに入らなければ、入らない高さの空き（\kern）を一度置いてページを溢れさせ、
+% 見出しの前で改ページさせる（longtable のように \vfil\break すると、見出しだけがページの最後に残る）
+\newif\ifreportmdtablenobreak
+\newif\ifreportmd@inlabel
+\newif\ifreportmd@runin % run-in の見出し（\paragraph など）の直後の表か。見出しと表を一緒に次のページに送る
+% 項目の記号に中身があるか（\@item で、記号の箱の大きさから調べる。引用の記号は空）。
+% 項目の記号がまだ出ていないまま longtable を始めるときは（filter.lua は、そうならないように
+% 項目の最初の表を tabular にするが、判定が外れたとき）、記号を捨てずに表の前の行に出す
+\newif\ifreportmd@label
+% 記号の箱は \hss\llap{...} のように幅が 0 のことがあるので、高さ・深さ・幅のどれかがあれば中身があるとみなす
+\def\reportmd@checklabel{\ifdim\ht\@tempboxa>\z@\global\reportmd@labeltrue\fi
+  \ifdim\dp\@tempboxa>\z@\global\reportmd@labeltrue\fi\ifdim\wd\@tempboxa>\z@\global\reportmd@labeltrue\fi}
+% \paragraph などの前（filter.lua）：項目の記号がまだ出ていなければ、記号の行を出す（Pandoc の \item ~ と同じ）
+\newcommand{\reportmdflushlabel}{\if@inlabel\indent\par\fi}
+\newcommand{\reportmd@flushlabel}{\if@inlabel\ifreportmd@label\indent\par\fi\fi}
+% 変更できなかった（longtable などの版が変わった）ときは、警告を出す（表は longtable のとおりに組まれる）
+\def\reportmd@patchfailed#1{\GenericWarning{}{reportmd Warning: #1 を変更できませんでした（表の改ページの調整が効きません）}}
+\pretocmd{\@item}{\if@noparitem\else\global\reportmd@labelfalse\fi}{}{\reportmd@patchfailed{\string\@item}}
+\patchcmd{\@item}{\sbox\@tempboxa{\makelabel{#1}}}{\sbox\@tempboxa{\makelabel{#1}}\reportmd@checklabel}{}{\reportmd@patchfailed{\string\@item}}
+\patchcmd{\LT@start}{\endgraf\penalty\z@}{\endgraf\penalty\ifreportmdtablenobreak\@M\else\z@\fi}{}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\LT@start}{\vfil\break}{\ifreportmdtablenobreak\reportmdtablepush\else\vfil\break\fi}{}{\reportmd@patchfailed{\string\LT@start}}
+% 表の全体が1つのまとまりに入る（\endlongtable から \LT@start を呼ぶ）短い表は、ページの縮みしろ（\pageshrink）を
+% 使えば表の全体がこのページに入るなら、改ページせず、縮みしろも残す（tabular で組んでいたときと同じく、
+% ページを少し詰めれば入る表を次のページに送らない）。表はこのページで終わるので、表の途中の改ページ
+% （\LT@output。ページの下を \vss にして組むので、縮みしろを使うとはみ出す）は起きない。
+% 表の脚（\LT@foot）は、longtable がこのあと \pagegoal から引くので、判定にも足す。表の最後の行の深さは、このページは
+% 表の前の \maxdepth で組むので、それを超える分だけ足す（判定と、実際に分割するかどうかを一致させる）。
+% 表の中の脚注の文は、ページの下に入れる分だけ \pagegoal を減らすので、その高さ（\reportmd@ftnheight。表の中では
+% \@footnotetext を包み、脚注の文を同じように箱に組んで測る）と、脚注の上の空き（\skip\footins。その縮みしろは
+% ページの縮みしろに加わるので引く）も足す
+% （そのページにすでに脚注があれば空きは重ねて数えるが、残す側に外れるだけなので、はみ出さない）。
+% 2つ以上のまとまりに分かれる表は、ここでは縮みしろを残さない（ページの中で終われば、longtable が
+% 最後にページを組み直すときに縮みしろが戻ることはある）
+\newif\ifreportmd@lastchunk
+\newif\ifreportmd@keepshrink
+\patchcmd{\endlongtable}{\LT@echunk\LT@start}{\LT@echunk\reportmd@lastchunktrue\LT@start}{}{\reportmd@patchfailed{\string\endlongtable}}
+\newdimen\reportmd@ftnheight
+\newbox\reportmd@ftnbox
+% 脚注の文は、表の文字の行送り（\reportmdtablefont）ではなく、本文の脚注と同じ行送りで組む（グループの中だけ戻す）
+\long\def\reportmd@measureftntext#1{\begingroup\let\baselinestretch\reportmd@bodystretch
+  \setbox\reportmd@ftnbox\vbox{\let\insert\@gobble\reportmd@origftntext{#1}}%
+  \global\advance\reportmd@ftnheight\ht\reportmd@ftnbox\global\advance\reportmd@ftnheight\dp\reportmd@ftnbox
+  \reportmd@origftntext{#1}\endgroup}
+% 包むのは、脚注の文をページの下に入れる命令。hyperref があれば \H@@footnotetext（セルの脚注の \@footnotetext も、
+% p 列やキャプション・見出し行の脚注の \footnotetext[番号] も、ここを通る）、なければ \@footnotetext
+\def\reportmd@measurenotes{\global\reportmd@ftnheight\z@
+  \@ifundefined{H@@footnotetext}{\ifx\@footnotetext\reportmd@measureftntext\else
+      \let\reportmd@origftntext\@footnotetext\let\@footnotetext\reportmd@measureftntext\fi}%
+    {\ifx\H@@footnotetext\reportmd@measureftntext\else
+      \let\reportmd@origftntext\H@@footnotetext\let\H@@footnotetext\reportmd@measureftntext\fi}}
+\def\reportmd@fitshrink{\reportmd@keepshrinkfalse
+  \ifreportmd@lastchunk
+    \@tempdima\pagetotal
+    \advance\@tempdima\ht\ifvoid\LT@firsthead\LT@head\else\LT@firsthead\fi
+    \advance\@tempdima\dp\ifvoid\LT@firsthead\LT@head\else\LT@firsthead\fi
+    \advance\@tempdima\ht\z@\ifdim\dp\z@>\maxdepth\advance\@tempdima\dp\z@\advance\@tempdima-\maxdepth\fi
+    \advance\@tempdima\ht\ifvoid\LT@lastfoot\LT@foot\else\LT@lastfoot\fi
+    \advance\@tempdima\ht\LT@foot
+    \ifdim\reportmd@ftnheight>\z@\advance\@tempdima\reportmd@ftnheight\advance\@tempdima\skip\footins\advance\@tempdima-\glueshrink\skip\footins\fi
+    \advance\@tempdima-\pagegoal
+    \ifdim\@tempdima>\pageshrink\else\reportmd@keepshrinktrue\dimen@\z@\fi
+  \fi}
+\patchcmd{\LT@start}{\ifdim \dimen@>\z@}{\reportmd@fitshrink\ifdim \dimen@>\z@}{}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\LT@start}{\ifdim\pageshrink>\z@\pageshrink\z@\fi}{\ifreportmd@keepshrink\else\ifdim\pageshrink>\z@\pageshrink\z@\fi\fi}{}{\reportmd@patchfailed{\string\LT@start}}
+% longtable は表の脚があると \maxdepth を 0 にする。表の終わりの \penalty -\LT@end@pen でページを組み直すときも
+% 0 のままだと、そのページの残り（表のあとの段落）の最後の行の深さが下端に収まらず、次のページに送られる。
+% 組み直す前に、表の前の値に戻す
+\let\reportmd@restoremaxdepth\relax
+\patchcmd{\LT@start}{\maxdepth\z@}{\edef\reportmd@restoremaxdepth{\maxdepth\the\maxdepth\relax}\maxdepth\z@}{}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\endlongtable}{\endgraf\penalty -\LT@end@pen}{\reportmd@restoremaxdepth\endgraf\penalty -\LT@end@pen}{}{\reportmd@patchfailed{\string\endlongtable}}
+% \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
+% 使っても入らないように空き（このページの残りと縮みしろより 1sp 大きい）を足して、見出しの前で改ページさせる。
+% 空きは、それ以上大きくしない（見出しと一緒に送った次のページでも、この改ページの位置（\penalty9999）が
+% もう一度調べられる。空きが大きくページがほぼ埋まると、表の中の位置より良いとみなされ、見出しだけのページになる）。
+% 見出し（\reportmd@headstart から今まで。
+% 見出しのあとでページが変わっていれば（\c@page で調べる）、ページの初めから）と一緒には次のページにも入らないときは、
+% 送っても収まらないので、longtable のとおり見出しのあとで改ページする
+\newdimen\reportmd@headstart
+% 見出しが続くとき（直前が見出しで \@nobreak のとき）は、最初の見出しの前の位置のままにする
+\def\reportmd@headpage{0}
+\pretocmd{\@startsection}{\par\if@nobreak\else\global\reportmd@headstart\pagetotal\xdef\reportmd@headpage{\the\c@page}\fi}{}{\reportmd@patchfailed{\string\@startsection}}
+% 見出しの前の空き（\addvspace）は、見出しと一緒に次のページに送ると消えるので、見出しの高さに数えない。
+% 空きはまだページに移っていない（\pagetotal に入っていない）ので、その大きさ（\lastskip）を足す。
+% ページがまだ空（\pagegoal が \maxdimen）なら、空きは捨てられるので足さない
+\patchcmd{\@startsection}{\addvspace\@tempskipa}{\addvspace\@tempskipa
+  \ifdim\pagegoal=\maxdimen\else\global\reportmd@headstart\pagetotal\global\advance\reportmd@headstart\lastskip\fi}{}{\reportmd@patchfailed{\string\@startsection}}
+% 見出しの最初の行も、ページの途中では前の行から見出しの行送り（\baselineskip）の位置に置くが、ページの先頭では
+% \topskip の位置（行の高さが \topskip より高ければ、その高さ）に置く。見出しの書式（\reportmdheading）を選んだあとで、
+% その差を引く。行の高さは、文字ごとに違うので、漢字の上端より高い文字の大きさの 0.88 倍とみなす
+% （高めに見積もるほど差は小さくなり、見出しを送らない側に外れる）
+\def\reportmd@headfirstline{\if@nobreak\else\ifdim\pagegoal=\maxdimen\else
+  \@tempdima\topskip\dimen@.88\dimexpr\f@size\p@\relax\ifdim\dimen@>\@tempdima\@tempdima\dimen@\fi
+  \global\advance\reportmd@headstart\baselineskip\global\advance\reportmd@headstart-\@tempdima\fi\fi}
+\newcommand{\reportmdtablepush}{\dimen@ii\dimen@\advance\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal
+  \@tempdima\pagetotal\ifnum\c@page=\reportmd@headpage\relax\advance\@tempdima-\reportmd@headstart\fi
+  \advance\@tempdima\dimen@ii
+  \ifdim\@tempdima>\textheight\vfil\break\else
+    \dimen@ii\pagegoal\advance\dimen@ii-\pagetotal\advance\dimen@ii\pageshrink\advance\dimen@ii\@ne sp\kern\dimen@ii\penalty9999\kern-\dimen@ii\fi}
+\makeatother
+% xltabular は、読み込んだときの \LT@start を使うので、上の変更のあとで読み込む
+\usepackage{xltabular}
+\makeatletter
+% 表の文字の書式（文字サイズ・行の高さ・セルの余白）
+\newcommand{\reportmdtablefont}{\linespread{1}\fontsize{ {{- .TableFontSize -}} pt}{ {{- .TableBaseline -}} pt}\selectfont\setlength{\tabcolsep}{ {{- .TableCellPadding -}} }\renewcommand{\arraystretch}{ {{- .TableRowSpacing -}} }}
+% 表の配置（中央・左）。引用・箇条書きの中では、その字下げの内側に置く。
+% 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
+% 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
+% ただし見出しの直後（\@nobreak）では、段落の間の空き（\parskip。引用・箇条書きの中では 0 でない）だけを入れる（center 環境の \@nbitem と、その中の段落と同じ）。
+% run-in の見出し（\paragraph など。\@noskipsec）の直後では、先に見出しを1つの段落として組み、\partopsep は入れない
+% （center 環境の \@trivlist と同じ。longtable は空きを決めたあとで見出しを組むので、見出しと表が詰まる）。
+% 引用の最初の表（\item の直後。\@inlabel）は、前後の空きを入れず（前は、center 環境の中の段落の \parskip だけ）、
+% \item の状態を終える（center 環境の \@noparlist・\@donoparitem と同じ）。
+% 表のあと（\reportmdtableend）は、次の行との行送りを、表の最後の行（下のキャプション）の深さから測る。
+% キャプションがなければ、深い行のあとと同じく \lineskip にする
+\newlength{\reportmdcaptiongap} % キャプションと表の間（\reportmdtablestyle で、本文の行の高さと段落の間の空きから求める。引用の中では \parskip が 0 でない）
+\newcommand{\reportmdtablefirstheight}{\maxdimen}
+\newcommand{\reportmdtablelastdepth}{1000\p@}
+\newcommand{\reportmdtablestyle}{\reportmd@measurenotes\if@noskipsec\leavevmode\unskip\par\partopsep\z@\reportmd@runintrue\else\reportmd@runinfalse\fi\reportmd@flushlabel\global\reportmdcaptiongap\dimexpr0.5\baselineskip+\parskip+\lineskip\relax\if@nobreak\reportmdtablenobreaktrue\ifvmode\nobreak\fi\else\ifreportmd@runin\reportmdtablenobreaktrue\nobreak\else\reportmdtablenobreakfalse\fi\fi
+  \LTleft=\@totalleftmargin{{if .TableCentered}} plus 1fill{{end}}\relax\LTright=\dimexpr\hsize-\linewidth-\@totalleftmargin\relax plus 1fill\relax
+  \LTpre\z@\LTpost\z@
+  \if@inlabel\reportmd@inlabeltrue\global\@inlabelfalse\global\@newlistfalse\global\setbox\@labels\box\voidb@x\else\reportmd@inlabelfalse\fi
+  \ifvmode\ifreportmd@inlabel\vskip\parskip\else\if@nobreak\vskip\parskip\else\addvspace{\glueexpr\topsep+\partopsep+\parskip\relax}\fi\fi\ifdim\prevdepth>-1000\p@
+    \ifdim\reportmdtablefirstheight=\maxdimen\dimen@\lineskip\else % キャプションがない（\maxdimen を引くと、長さの範囲を超える）
+      \dimen@\baselineskip\advance\dimen@-\prevdepth\advance\dimen@-\reportmdtablefirstheight
+      \ifdim\dimen@<\lineskiplimit\dimen@\lineskip\fi
+    \fi
+    \LTpre\dimen@\prevdepth-1000\p@
+  \fi\fi
+  \reportmdtablefont}
+% 表のあと：見出しの直後の状態（\@nobreak）を終える（center 環境では、中の段落が終えていた）
+\newcommand{\reportmdtableend}{\par\ifvmode\ifreportmd@inlabel\else\addvspace{\glueexpr\topsep+\partopsep\relax}\fi\prevdepth\reportmdtablelastdepth\relax\fi
+  \global\@nobreakfalse\global\reportmd@ftn{}%
+  \gdef\reportmdtablefirstheight{\maxdimen}\gdef\reportmdtablelastdepth{1000\p@}}
+% longtable にしない表（脚注の中・表の中・リストの項目の最初の表）は、tabular に組み、キャプションと一緒にこの環境で配置する
+\newenvironment{reportmdtablebox}{\begin{ {{- if .TableCentered}}center{{else}}flushleft{{end -}} }}{\end{ {{- if .TableCentered}}center{{else}}flushleft{{end -}} }}
 {{- if .TableHeaderBold}}
 % 見出し行の太字。太字の書体がない本文フォント（IPAex明朝など）でも太く見えるよう、疑似太字を使う
 \newfontfamily\reportmdtableheadlatin{ {{- .FontMain -}} }[AutoFakeBold=2.5]
@@ -49,13 +188,58 @@
 {{- else}}
 \newcommand{\reportmdtablehead}[1]{#1}
 {{- end}}
-% 横の罫線（使わない線は、空の命令にする）
+% 横の罫線（#1：太さ）。longtable の中では、表の幅の行として描く（\noalign の線は、ページの幅いっぱいになるため）
+\newcommand{\reportmdhrule}[1]{\ifx\hline\LT@hline\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+  {\multispan\LT@cols\unskip\leaders\hrule height #1\hfill\cr}{\noalign{\hrule height #1}}}
+% 使わない線は、空の命令にする。行の間の線の前では改ページしない（改ページは線のあと）
 {{- range .HorizontalRules}}
-\newcommand{\reportmdrule{{.Name}}}{ {{- if .Width}}\noalign{\hrule height {{.Width}}}{{end -}} }
+\newcommand{\reportmdrule{{.Name}}}{ {{- if .Width}}{{if eq .Name "rows"}}\noalign{\nobreak}{{end}}\reportmdhrule{ {{- .Width -}} }{{end -}} }
 {{- end}}
+% 分割したページの下端の線を、行の間の線に重ねる
+\newcommand{\reportmdtablebreakfoot}{ {{- if .TableRowsRule}}\noalign{\vskip-{{.TableRowsRule}}}{{end -}} }
+% 表のキャプション。本文の書式で箱（\reportmdcaptionbox）に組み、表の中の行（\reportmdcaptiontop・\reportmdcaptionbottom。
+% #1：列の数）に置く。キャプションは \reportmdcaptionbegin{t|b}（t なら表の上、b なら表の下）と \reportmdcaptionend の間に
+% 書く（命令の引数にしないので、\verb なども使える）。上のキャプションは表の前に、下のキャプションは表の最後の行の中で組む。
+% 前後の空きを本文の行と同じに求めるため、上のキャプション（t）は最初の行を、下のキャプション（b）は最後の行を、箱の基準の線にする
+% キャプションと表の間は、本文の半行ぶんの空き（と \lineskip）にする
+\newbox\reportmdcaptionbox
+% 脚注：キャプションと見出し行の脚注の文は、箱の中や、longtable がしまう見出しの中では出力されないので、集めて
+% （\reportmdcollectnotes）、表の本文の最初の行として出す（\reportmdtablenotes）。集めるのは longtable の p 列と同じ
+% \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、集める先（\reportmd@ftn）だけを変える。
+% xltabular（width が full の表）でも、本文の列はすべて X 列か p 列なので、セルの脚注の文は longtable の p 列と同じく
+% 行ごとに出る（tabularx のように \TX@ftn に集めて表のあとにまとめて出すことはない）
+\newtoks\reportmd@ftn
+\AtBeginDocument{\let\reportmd@LTftntext\LT@p@ftntext\let\reportmd@bodystretch\baselinestretch}
+\long\def\reportmd@ftntext#1{\begingroup\toks@\expandafter{\the\LT@p@ftn}%
+  \global\LT@p@ftn\expandafter{\the\reportmd@ftn}\reportmd@LTftntext{#1}%
+  \global\reportmd@ftn\expandafter{\the\LT@p@ftn}\global\LT@p@ftn\expandafter{\the\toks@}\endgroup}
+\newcommand{\reportmdcollectnotes}{\let\@footnotetext\reportmd@ftntext}
+\newif\ifreportmd@trial
+\newcommand{\reportmdtablenotes}{\noalign{\ifreportmd@trial\else\the\reportmd@ftn\global\reportmd@ftn{}\fi}}
+% tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
+\patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn
+  \let\reportmdcollectnotes\relax\reportmd@trialtrue}{}{\reportmd@patchfailed{\string\TX@trial}}
+% 表の中でも、本文の文字の大きさと行送りで組む（\reportmdtablefont の \linespread を戻す）。
+% 箱は、tabularx の試し組みでも使うので、\copy で置く
+\newcommand{\reportmdcaptionbegin}[1]{\if t#1\let\reportmd@capbox\vtop\else\let\reportmd@capbox\vbox\fi
+  \gdef\reportmd@cappos{#1}%
+  \setbox\reportmdcaptionbox\reportmd@capbox\bgroup\hsize\linewidth\@parboxrestore
+  \let\baselinestretch\reportmd@bodystretch\normalsize\normalfont
+  {{- if .TableCentered}}\centering{{else}}\raggedright{{end}}\reportmdcollectnotes\leavevmode\ignorespaces}
+\newcommand{\reportmdcaptionend}{\unskip\par\egroup
+  \if t\reportmd@cappos\xdef\reportmdtablefirstheight{\the\ht\reportmdcaptionbox}\else\xdef\reportmdtablelastdepth{\the\dp\reportmdcaptionbox}\fi}
+\newcommand{\reportmdcaptionplace}{ {{- if .TableCentered}}\hfil\hbox to\z@{\hss\copy\reportmdcaptionbox\hss}{{else}}\rlap{\copy\reportmdcaptionbox}{{end}}\hfil}
+\newcommand{\reportmdcaptiontop}[1]{\multispan{#1}\reportmdcaptionplace\cr\noalign{\vskip\reportmdcaptiongap}}
+% 下のキャプション：\reportmdcaptionbottom{列の数} キャプション \reportmdcaptionbottomend
+\newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\multispan{#1}\reportmdcaptionbegin{b}}
+\newcommand{\reportmdcaptionbottomend}{\reportmdcaptionend\reportmdcaptionplace\cr\reportmdtablenotes}
+\makeatother
 % 縦の罫線（列の間 vrule と、表の左右の端 vside）
 \newcommand{\reportmdvrule}{ {{- if .RuleVertical}}\vrule width {{.RuleVertical}}{{end -}} }
 \newcommand{\reportmdvside}{ {{- if .RuleSides}}\vrule width {{.RuleSides}}{{end -}} }
+% 縦の罫線の太さ。幅を指定した列（p 列）の幅は、本文の幅から列の余白とこの罫線の分を引いて割り振る（filter.lua）
+\newdimen\reportmdvrulewidth \reportmdvrulewidth={{if .RuleVertical}}{{.RuleVertical}}{{else}}0pt{{end}}
+\newdimen\reportmdvsidewidth \reportmdvsidewidth={{if .RuleSides}}{{.RuleSides}}{{else}}0pt{{end}}
 % --- コードブロック（filter.lua が reportmdcode 環境で囲む） ---
 % 長い行は、枠の中で折り返す（和文の行も折り返せるよう、どこでも折り返す）。
 % コードの前後の空きは reportmdcode 環境で決める（fancyvrb のリストの空きは付けない）。

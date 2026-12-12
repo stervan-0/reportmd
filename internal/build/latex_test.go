@@ -1,9 +1,13 @@
 package build
 
 import (
+	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -134,5 +138,1115 @@ func TestLaTeXErrorFromLog(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "report.pdf")); err == nil {
 		t.Error("失敗したのに PDF を書いた")
+	}
+}
+
+// 1ページに収まらない表は、ページをまたいで分割する（行が消えない・白紙のページができない）。
+// 続きのページでも、見出し行をくり返す。
+func TestLongTableSplitsAcrossPages(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	var text strings.Builder
+	text.WriteString("あいうえお。テストの段落です。\n\n#1 テスト\n\n![t:長い表]\n| 番号 | 内容 |\n| --- | --- |\n")
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&text, "| %d | テスト行 %d |\n", i, i)
+	}
+	text.WriteString("\n表のあとの段落。\n")
+
+	for name, rules := range map[string]map[string]any{"三線表": nil, "行の間の線あり": {"rows": "0.4pt"}} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			cfg := config.Default()
+			for k, v := range rules {
+				cfg.Table.Rules[k] = v
+			}
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-layout", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := strings.Split(string(out), "\f")
+			if n := strings.Count(string(out), "テスト行"); n != 60 {
+				t.Errorf("表の行の数: %d", n)
+			}
+			// 1ページ目に、本文・キャプション・表の最初の行がある（表の前に白紙のページができない）
+			for _, want := range []string{"テストの段落", "長い表", "テスト行 1\n"} {
+				if !strings.Contains(pages[0], want) {
+					t.Errorf("1ページ目に %q がない", want)
+				}
+			}
+			// 2ページ目は、見出し行から始まり、最後の行と表のあとの段落がある
+			if len(pages) < 2 || !strings.HasPrefix(strings.TrimSpace(pages[1]), "番号") || !strings.Contains(pages[1], "テスト行 60") || !strings.Contains(pages[1], "表のあとの段落") {
+				t.Errorf("2ページ目:\n%s", pages[min(1, len(pages)-1)])
+			}
+		})
+	}
+}
+
+// 長い表の前の見出しと、表の下のキャプションが、表と別のページにならないこと。
+// ページの区切りの近くになるように、表の前の段落の数や表の行の数を変えて調べる。
+func TestLongTableKeepsHeadingAndCaption(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	build := func(t *testing.T, text string, cfg *config.Config) []string {
+		dir := t.TempDir()
+		input := filepath.Join(dir, "test.reportmd")
+		output := filepath.Join(dir, "test.pdf")
+		os.WriteFile(input, []byte(text), 0o644)
+		if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("pdftotext", "-layout", output, "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(string(out), "\f")
+	}
+	rows := func(text *strings.Builder, n int) {
+		text.WriteString("| 番号 | 内容 |\n| --- | --- |\n")
+		for i := 1; i <= n; i++ {
+			fmt.Fprintf(text, "| %d | テスト行 %d |\n", i, i)
+		}
+		text.WriteString("\n表のあとの段落。\n")
+	}
+
+	for paragraphs := 31; paragraphs <= 35; paragraphs++ {
+		t.Run(fmt.Sprintf("見出しの前に段落%d個", paragraphs), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 1; i <= paragraphs; i++ {
+				fmt.Fprintf(&text, "段落%d。\n\n", i)
+			}
+			text.WriteString("#1 表の節\n\n")
+			rows(&text, 60)
+			for _, page := range build(t, text.String(), config.Default()) {
+				if strings.Contains(page, "表の節") && !strings.Contains(page, "テスト行 1\n") {
+					t.Errorf("見出しと表の最初の行が別のページにある:\n%s", page)
+				}
+			}
+		})
+	}
+	// 箇条書きのある（ページに縮む空きがある）ページでも、見出しの直後の表が本文の下端からはみ出さない
+	for lists := 15; lists <= 19; lists++ {
+		t.Run(fmt.Sprintf("箇条書き%d組のあとの見出し", lists), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < lists; i++ {
+				text.WriteString("- 項目\n- 項目 b\n\n本文。\n\n")
+			}
+			text.WriteString("#1 表の節\n\n![t:長い表]\n")
+			rows(&text, 60)
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
+			for i, page := range strings.Split(string(out), "<page ")[1:] {
+				// いちばん下の語（ページ番号）と、その上の本文の間が空いていること
+				var bottoms []float64
+				number := 0.0
+				for _, m := range word.FindAllStringSubmatch(page, -1) {
+					top, _ := strconv.ParseFloat(m[1], 64)
+					bottom, _ := strconv.ParseFloat(m[2], 64)
+					if top > number {
+						number = top
+					}
+					bottoms = append(bottoms, bottom)
+				}
+				lowest := 0.0
+				for _, b := range bottoms {
+					if b < number && b > lowest {
+						lowest = b
+					}
+				}
+				if number-lowest < 12 {
+					t.Errorf("%dページ目：本文が下端からはみ出している（本文の下端 %.1f、ページ番号の上端 %.1f）", i+1, lowest, number)
+				}
+			}
+		})
+	}
+	for n := 38; n <= 41; n++ {
+		t.Run(fmt.Sprintf("下のキャプション・%d行", n), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			text.WriteString("本文の段落。\n\n![t:下のキャプション]\n")
+			rows(&text, n)
+			cfg := config.Default()
+			cfg.Caption.TablePosition = "bottom"
+			for _, page := range build(t, text.String(), cfg) {
+				if strings.Contains(page, "下のキャプション") && !strings.Contains(page, fmt.Sprintf("テスト行 %d\n", n)) {
+					t.Errorf("キャプションと表の最後の行が別のページにある:\n%s", page)
+				}
+			}
+		})
+	}
+}
+
+// キャプションのない表が続いても、組版できること
+func TestConsecutiveTables(t *testing.T) {
+	latexReady(t)
+	table := "| a | b |\n|---|---|\n| 1 | 2 |\n"
+	for name, text := range map[string]string{
+		"キャプションなし":    "本文。\n\n" + table + "\n" + table,
+		"上の表だけキャプション": "本文。\n\n![t:表]\n" + table + "\n" + table,
+		"箇条書きの中の引用":   "- " + strings.ReplaceAll(table, "\n", "\n  ") + "\n- > 表\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			os.WriteFile(input, []byte(text), 0o644)
+			if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// キャプション・見出し行・本文のセルの脚注の文が、番号の順に出て、リンクの行き先（hyperref）があること
+func TestTableFootnotes(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	if _, err := exec.LookPath("pdfinfo"); err != nil {
+		t.Skip("pdfinfo がありません")
+	}
+	text := "本文[^a]。\n\n![t:結果[^c]]{#res}\n| 列[^h] | B |\n|---|---|\n| 1 | 2[^d] |\n| 3 | 4 |\n\n" +
+		"[^a]: 本文の脚注。\n[^c]: キャプションの脚注は @res を参照する。\n[^h]: 見出しの脚注。\n[^d]: セルの脚注。\n"
+	cases := []struct {
+		name     string
+		width    string
+		position string
+		want     []string
+	}{
+		{"上のキャプション", "auto", "top", []string{"本文の脚注", "キャプションの脚注は表 1 を参照する", "見出しの脚注", "セルの脚注"}},
+		{"下のキャプション", "auto", "bottom", []string{"本文の脚注", "見出しの脚注", "セルの脚注", "キャプションの脚注は表 1 を参照する"}},
+		{"width full", "full", "top", []string{"本文の脚注", "キャプションの脚注は表 1 を参照する", "見出しの脚注", "セルの脚注"}},
+		{"width full・下のキャプション", "full", "bottom", []string{"本文の脚注", "見出しの脚注", "セルの脚注", "キャプションの脚注は表 1 を参照する"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = c.width
+			cfg.Caption.TablePosition = c.position
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 脚注の文が、番号の順に（ページの下に）並ぶ
+			last := -1
+			for i, want := range c.want {
+				at := strings.Index(string(out), want)
+				if at < 0 {
+					t.Errorf("脚注 %d の文 %q がない", i+1, want)
+				} else if at < last {
+					t.Errorf("脚注 %d の文 %q が、前の脚注より前にある", i+1, want)
+				} else {
+					last = at
+				}
+			}
+			dests, err := exec.Command("pdfinfo", "-dests", output).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for n := 1; n <= 4; n++ {
+				if !strings.Contains(string(dests), fmt.Sprintf(`"Hfootnote.%d"`, n)) {
+					t.Errorf("脚注 %d のリンクの行き先がない:\n%s", n, dests)
+				}
+			}
+		})
+	}
+}
+
+// 大きな見出しのあとの、最初のまとまりが高い表で、空白のページや見出しだけのページができないこと
+func TestLongTableAfterLargeHeading(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, lines := range []int{20, 30, 36, 46} {
+		t.Run(fmt.Sprintf("2行目が%d行", lines), func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < 20; i++ {
+				fmt.Fprintf(&text, "段落%d。本文の文章です。\n\n", i)
+			}
+			text.WriteString("#1 " + strings.Repeat("とても長い見出しの文章で、折り返して三行になるように書いてある見出しです", 2) + "\n\n")
+			sep := "+" + strings.Repeat("-", 42) + "+\n"
+			cell := func(s string) string { return "| " + s + strings.Repeat(" ", 40-len([]rune(s))) + " |\n" }
+			text.WriteString(sep + cell("見出し") + "+" + strings.Repeat("=", 42) + "+\n" + cell("短い") + sep)
+			for i := 0; i < lines; i++ {
+				if i > 0 {
+					text.WriteString(cell(""))
+				}
+				text.WriteString(cell(fmt.Sprintf("二行目 %d", i)))
+			}
+			text.WriteString(sep + cell("三行目") + sep + "\n後ろ。\n")
+
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			cfg := config.Default()
+			cfg.Heading.Sizes = []string{"24pt", "12pt", "10.5pt"}
+			cfg.Heading.Rules = []any{"1pt", false, false}
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(string(out), "二行目"); n != lines {
+				t.Errorf("2行目の段落の数: %d", n)
+			}
+			for i, page := range strings.Split(strings.TrimRight(string(out), "\f"), "\f") {
+				body := strings.TrimSpace(page)
+				if _, err := strconv.Atoi(body); err == nil || body == "" {
+					t.Errorf("%dページ目が空白のページ", i+1)
+				}
+				if strings.Contains(page, "とても長い") && !strings.Contains(page, "短い") && !strings.Contains(page, "段落") {
+					t.Errorf("%dページ目が見出しだけのページ:\n%s", i+1, page)
+				}
+			}
+		})
+	}
+}
+
+// 見出しのあとの、最初のまとまりが高い表で、見出しと最初のまとまりが次のページに一緒に入るなら、
+// 見出しだけを前のページに残さない（見出しの前の空きと、見出しの最初の行の行送りは、ページの先頭では
+// 消えるので、見出しの高さに数えない）
+func TestLongTableHeadingMovesWithTallFirstChunk(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	// 2行目の高さ（pt）。どちらも、見出しと最初のまとまり（見出し行・1行目・2行目）が次のページに入る
+	for _, rule := range []string{"20", "44"} {
+		t.Run(rule, func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < 30; i++ {
+				fmt.Fprintf(&text, "段落%d。ほんぶんのぶんしょうです。\n\n", i)
+			}
+			text.WriteString("# 表の節\n\n")
+			sep := "+------+" + strings.Repeat("-", 60) + "+\n"
+			row := func(a, b string) string { return fmt.Sprintf("|%-6s|%-60s|\n", a, b) }
+			text.WriteString(sep + row("A", "B") + strings.ReplaceAll(sep, "-", "="))
+			for i := 0; i < 96; i++ {
+				text.WriteString(row(fmt.Sprintf("g%d", i), ""))
+			}
+			text.WriteString(sep + row("second", "`\\rule{0pt}{"+rule+"pt}`{=latex}") + sep)
+			// 最後の2行の間では分割しないので、2行目のあとに2行置く
+			text.WriteString(row("third", "") + sep + row("fourth", "") + sep + "\n後ろ。\n")
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := strings.Split(string(out), "\f")
+			pageOf := func(s string) int {
+				for i, page := range pages {
+					if strings.Contains(page, s) {
+						return i + 1
+					}
+				}
+				return 0
+			}
+			if h, g, s := pageOf("表の節"), pageOf("g0"), pageOf("second"); h == 0 || h != g || g != s {
+				t.Errorf("見出しが %d ページ目、表の1行目が %d ページ目、2行目が %d ページ目", h, g, s)
+			}
+		})
+	}
+}
+
+// 表の文字を小さくしても、キャプションは本文の大きさで組む
+func TestTableCaptionUsesBodyFont(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, position := range []string{"top", "bottom"} {
+		t.Run(position, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte("本文の段落。\n\n![t:キャプション]\n| 表の中 | b |\n|---|---|\n| 1 | 2 |\n"), 0o644)
+			cfg := config.Default()
+			size := "7pt"
+			cfg.Table.FontSize = &size
+			cfg.Caption.TablePosition = position
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			height := func(text string) float64 {
+				m := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">[^<]*` + text).FindStringSubmatch(string(out))
+				if m == nil {
+					t.Fatalf("%q がない", text)
+				}
+				top, _ := strconv.ParseFloat(m[1], 64)
+				bottom, _ := strconv.ParseFloat(m[2], 64)
+				return bottom - top
+			}
+			body, caption, cell := height("本文の段落"), height("キャプション"), height("表の中")
+			if caption < body-0.5 || caption > body+0.5 || cell > body-1 {
+				t.Errorf("文字の高さ：本文 %.1f、キャプション %.1f、表の中 %.1f", body, caption, cell)
+			}
+		})
+	}
+}
+
+// 2行以上のキャプションの行送りは、本文の行送りと同じ
+func TestTableCaptionLineSpacing(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, position := range []string{"top", "bottom"} {
+		t.Run(position, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			text := strings.Repeat("ほんぶんの文章です。", 20) + "\n\n![t:" + strings.Repeat("きゃぷしょんの文章です。", 12) + "]\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Caption.TablePosition = position
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="[\d.]+">([^<]*)<`)
+			pitch := func(text string) float64 {
+				var tops []float64
+				for _, m := range word.FindAllStringSubmatch(string(out), -1) {
+					if strings.Contains(m[2], text) {
+						top, _ := strconv.ParseFloat(m[1], 64)
+						if len(tops) == 0 || top-tops[len(tops)-1] > 1 {
+							tops = append(tops, top)
+						}
+					}
+				}
+				if len(tops) < 2 {
+					t.Fatalf("%q の行が2行より少ない: %v", text, tops)
+				}
+				return (tops[len(tops)-1] - tops[0]) / float64(len(tops)-1)
+			}
+			body, caption := pitch("ほんぶん"), pitch("きゃぷしょん")
+			if caption < body-0.5 || caption > body+0.5 {
+				t.Errorf("行送り：本文 %.1f、キャプション %.1f", body, caption)
+			}
+		})
+	}
+}
+
+// キャプションに \verb・\Verb や、脚注の中のコードブロックがあっても組版できる
+func TestTableCaptionVerbatim(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	texts := map[string]string{
+		"脚注のコードブロック": "![t:キャプション[^c]]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n\n[^c]: コードの脚注。\n\n    ```\n    a_b#c % x\n    ```\n",
+		"verb":       "![t:生の `\\verb|a#b%|`{=latex} を含む]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n",
+		"Verb":       "![t:生の `\\Verb|a#b%|`{=latex} を含む]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n",
+	}
+	for name, text := range texts {
+		for _, position := range []string{"top", "bottom"} {
+			for _, width := range []string{"auto", "full"} {
+				t.Run(name+"・"+position+"・"+width, func(t *testing.T) {
+					t.Parallel()
+					dir := t.TempDir()
+					input := filepath.Join(dir, "test.reportmd")
+					output := filepath.Join(dir, "test.pdf")
+					os.WriteFile(input, []byte(text), 0o644)
+					cfg := config.Default()
+					cfg.Caption.TablePosition = position
+					cfg.Table.Width = width
+					if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+						t.Fatal(err)
+					}
+					out, err := exec.Command("pdftotext", output, "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(string(out), "a#b") && !strings.Contains(string(out), "a_b#c") {
+						t.Errorf("コードが出ていない:\n%s", out)
+					}
+				})
+			}
+		}
+	}
+}
+
+// 見出しが続いても、最初の見出しから高さを測る（見出しだけを次のページに送らない）
+func TestLongTableAfterConsecutiveHeadings(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	heading := strings.Repeat("とても長い見出しの文章で、折り返して三行になるように書いてある見出しです", 2)
+	for _, paragraphs := range []int{6, 9, 12} {
+		for _, lines := range []int{14, 22} {
+			t.Run(fmt.Sprintf("段落%d・2行目が%d行", paragraphs, lines), func(t *testing.T) {
+				t.Parallel()
+				var text strings.Builder
+				for i := 0; i < paragraphs; i++ {
+					fmt.Fprintf(&text, "段落%d。本文の文章です。\n\n", i)
+				}
+				text.WriteString("#1 一" + heading + "\n\n#2 二" + heading + "\n\n")
+				sep := "+" + strings.Repeat("-", 42) + "+\n"
+				cell := func(s string) string { return "| " + s + strings.Repeat(" ", 40-len([]rune(s))) + " |\n" }
+				text.WriteString(sep + cell("見出し") + "+" + strings.Repeat("=", 42) + "+\n" + cell("短い") + sep)
+				for i := 0; i < lines; i++ {
+					if i > 0 {
+						text.WriteString(cell(""))
+					}
+					text.WriteString(cell(fmt.Sprintf("二行目 %d", i)))
+				}
+				text.WriteString(sep + cell("三行目") + sep + "\n後ろ。\n")
+
+				dir := t.TempDir()
+				input := filepath.Join(dir, "test.reportmd")
+				output := filepath.Join(dir, "test.pdf")
+				os.WriteFile(input, []byte(text.String()), 0o644)
+				cfg := config.Default()
+				cfg.Heading.Sizes = []string{"24pt", "20pt", "10.5pt"}
+				if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command("pdftotext", output, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, page := range strings.Split(strings.TrimRight(string(out), "\f"), "\f") {
+					if strings.Contains(page, "二とても") && !strings.Contains(page, "短い") && !strings.Contains(page, "段落") {
+						t.Errorf("%dページ目が見出しだけのページ:\n%s", i+1, page)
+					}
+				}
+			})
+		}
+	}
+}
+
+// longtable・tabularx・見出しの命令への変更（etoolbox）が、すべて当たっていること
+// （当たらないと、警告を出して longtable のとおりに組む）
+func TestTablePatchesApply(t *testing.T) {
+	latexReady(t)
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	input := filepath.Join(dir, "test.reportmd")
+	os.WriteFile(input, []byte("#1 見出し\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"), 0o644)
+	if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: config.Default(), WorkDir: work}); err != nil {
+		t.Fatal(err)
+	}
+	logs, _ := filepath.Glob(filepath.Join(work, "*.log"))
+	if len(logs) == 0 {
+		t.Fatal("LaTeX のログがない")
+	}
+	for _, name := range logs {
+		log, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(log), "reportmd Warning") {
+			t.Errorf("変更が当たっていない（%s）", name)
+		}
+	}
+}
+
+// 見出しの直後の表の前には、段落の前と同じく空きを足さない（center 環境で組んでいたときと同じ）。
+// 上のキャプションは、見出しの直後の段落と同じ高さに置く
+func TestTableAfterHeadingGap(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	cases := map[string]string{"見出し1つ": "# 見出し\n\n", "見出し2つ": "# 見出し\n\n## 小見出し\n\n"}
+	for name, headings := range cases {
+		for _, width := range []string{"auto", "full"} {
+			t.Run(name+"・"+width, func(t *testing.T) {
+				t.Parallel()
+				top := func(text string) float64 {
+					dir := t.TempDir()
+					input := filepath.Join(dir, "test.reportmd")
+					output := filepath.Join(dir, "test.pdf")
+					os.WriteFile(input, []byte(headings+text), 0o644)
+					cfg := config.Default()
+					cfg.Table.Width = width
+					if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+						t.Fatal(err)
+					}
+					out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					m := regexp.MustCompile(`yMin="([\d.]+)"[^>]*>キャプション<`).FindStringSubmatch(string(out))
+					if m == nil {
+						t.Fatalf("キャプションがない:\n%s", out)
+					}
+					y, _ := strconv.ParseFloat(m[1], 64)
+					return y
+				}
+				para, caption := top("キャプション\n"), top("![t:キャプション]\n| 列 | B |\n|---|---|\n| 1 | 2 |\n")
+				if caption < para-0.5 || caption > para+0.5 {
+					t.Errorf("見出しの後の上端：段落 %.1f、キャプション %.1f", para, caption)
+				}
+			})
+		}
+	}
+}
+
+// 引用の最初の表は、引用の外の表と同じ位置に組む（center 環境で組んでいたときと同じ。
+// 前後の空きを二重に入れず、引用の終わりに空の行を作らない）
+func TestTableFirstInQuote(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			positions := func(text string) string {
+				dir := t.TempDir()
+				input := filepath.Join(dir, "test.reportmd")
+				output := filepath.Join(dir, "test.pdf")
+				os.WriteFile(input, []byte(text), 0o644)
+				cfg := config.Default()
+				cfg.Table.Width = width
+				if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var tops []string
+				for _, m := range regexp.MustCompile(`yMin="([\d.]+)"[^>]*>(前。|列|2|後。|キャプション)<`).FindAllStringSubmatch(string(out), -1) {
+					top, _ := strconv.ParseFloat(m[1], 64)
+					tops = append(tops, fmt.Sprintf("%s:%.1f", m[2], top))
+				}
+				return strings.Join(tops, " ")
+			}
+			outside := positions("前。\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n\n後。\n")
+			inside := positions("前。\n\n> | 列 | B |\n> |---|---|\n> | 1 | 2 |\n\n後。\n")
+			if inside != outside {
+				t.Errorf("引用の外：%s\n引用の中：%s", outside, inside)
+			}
+			// キャプションと表の間は、引用の中では段落の間の空き（\parskip。約 4pt）だけ広い
+			gap := func(text string) float64 {
+				var caption, row float64
+				fmt.Sscanf(regexp.MustCompile(`キャプション:[\d.]+`).FindString(positions(text)), "キャプション:%g", &caption)
+				fmt.Sscanf(regexp.MustCompile(`列:[\d.]+`).FindString(positions(text)), "列:%g", &row)
+				return row - caption
+			}
+			table := "| 列 | B |\n|---|---|\n| 1 | 2 |\n\n: キャプション\n"
+			if d := gap("> "+strings.ReplaceAll(table, "\n", "\n> ")) - gap(table); d < 3 || d > 5 {
+				t.Errorf("引用の中のキャプションと表の間が、外より %.1fpt 広い（約 4pt のはず）", d)
+			}
+		})
+	}
+}
+
+// 項目の最初が生の LaTeX のブロックや図で、その次が表でも、項目の記号（定義リストでは用語）が出る
+func TestTableAfterRawBlockInItem(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	raw := "```{=latex}\n\\small\n```\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n"
+	indent := func(text, prefix string) string {
+		return strings.TrimSuffix(strings.ReplaceAll(text, "\n", "\n"+prefix), prefix)
+	}
+	figure := "![画像](a.png)\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n"
+	text := "用語の見出し\n:   " + indent(raw, "    ") + "\n- " + indent(raw, "  ") + "\n7. " + indent(raw, "   ") +
+		"\n次の用語\n:   " + indent(figure, "    ") + "\n12. " + indent(figure, "    ") +
+		// filter.lua の判定が外れて longtable になっても、記号を捨てない（表の前の行に出す）
+		"\n```{=latex}\n\\begin{enumerate}\\setcounter{enumi}{20}\\item\n```\n\n| 列 | B |\n|---|---|\n| 1 | 2 |\n\n```{=latex}\n\\end{enumerate}\n```\n"
+	os.WriteFile(input, []byte(text), 0o644)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+	os.WriteFile(filepath.Join(dir, "a.png"), png, 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"用語の見出し", "•", "7.", "次の用語", "12.", "21."} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("%q が出ていない:\n%s", want, out)
+		}
+	}
+}
+
+// 見出しの直後の分割する表は、分割しない表（tabular。center 環境で組む）と同じ位置に組む。
+//   - run-in の見出し（#### 以降。\paragraph）の直後（longtable は空きを決めたあとで見出しを組むので、詰まっていた）
+//   - 引用・箇条書きの中の見出しの直後（段落の間の空き \parskip が 0 でない）
+//
+// 分割しない表は、キャプションの脚注にコードブロックを置いて作る
+func TestLongTableAfterHeadingMatchesTabular(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	table := "| 列 | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n: キャプション[^n]\n"
+	cases := map[string]struct{ before, prefix string }{
+		"見出し4":       {"#### 見出し\n\n", ""},
+		"見出し5":       {"##### 見出し\n\n", ""},
+		"項目の見出し4":    {"- #### 見出し\n\n", "  "},
+		"項目の中の見出し":   {"- # 見出し\n\n", "  "},
+		"項目の文の後の見出し": {"- 文\n\n  # 見出し\n\n", "  "},
+		"引用の中の見出し":   {"> # 見出し\n>\n", "> "},
+	}
+	for name, c := range cases {
+		for _, width := range []string{"auto", "full"} {
+			t.Run(name+"・"+width, func(t *testing.T) {
+				t.Parallel()
+				positions := func(note string) string {
+					dir := t.TempDir()
+					input := filepath.Join(dir, "test.reportmd")
+					output := filepath.Join(dir, "test.pdf")
+					body := strings.TrimSuffix(strings.ReplaceAll(table, "\n", "\n"+c.prefix), c.prefix)
+					os.WriteFile(input, []byte("前。\n\n"+c.before+c.prefix+body+"\n後。\n\n[^n]: 注\n\n"+note), 0o644)
+					cfg := config.Default()
+					cfg.Table.Width = width
+					if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+						t.Fatal(err)
+					}
+					out, err := exec.Command("pdftotext", "-bbox", output, "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					var tops []string
+					for _, m := range regexp.MustCompile(`yMin="([\d.]+)"[^>]*>(見出し|列|3|後。)<`).FindAllStringSubmatch(string(out), -1) {
+						top, _ := strconv.ParseFloat(m[1], 64)
+						tops = append(tops, fmt.Sprintf("%s:%.1f", m[2], top))
+					}
+					return strings.Join(tops, " ")
+				}
+				split, unsplit := positions(""), positions("    ```\n    x\n    ```\n")
+				if split != unsplit {
+					t.Errorf("分割する表：%s\n分割しない表：%s", split, unsplit)
+				}
+			})
+		}
+	}
+}
+
+// 項目の最初が図や生の LaTeX で、次が段落の見出し（####・#####）でも、項目の記号が出て、
+// 次の項目で LaTeX のエラーにならない（見出しの後が表でも同じ）
+func TestRunInHeadingAfterFigureInItem(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	text := "31. ![図](a.png)\n\n    #### 見出し\n\n    文。\n\n" +
+		"32. `\\label{x}`{=latex}\n\n    ##### 見出し\n\n    | 列 | B |\n    |---|---|\n    | 1 | 2 |\n\n" +
+		"33. > ![図](a.png)\n    >\n    > #### 見出し\n    >\n    > 文。\n\n34. 次。\n"
+	os.WriteFile(input, []byte(text), 0o644)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+	os.WriteFile(filepath.Join(dir, "a.png"), png, 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"31.", "32.", "33.", "34."} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("%q が出ていない:\n%s", want, out)
+		}
+	}
+}
+
+// ページを少し詰めれば入る短い表は、tabular で組んでいたときと同じく、次のページに送らない
+// （examples/table/tables.reportmd の表4は、1ページ目の下に入る）
+func TestShortTableUsesPageShrink(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	text, err := os.ReadFile(filepath.Join("..", "..", "examples", "table", "tables.reportmd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	os.WriteFile(input, text, 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default(), WorkDir: filepath.Join(dir, "work")}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "長い文の折り返し") {
+		t.Errorf("表4が1ページ目にない:\n%s", out)
+	}
+	logs, _ := filepath.Glob(filepath.Join(dir, "work", "*.log"))
+	for _, log := range logs {
+		data, _ := os.ReadFile(log)
+		if strings.Contains(string(data), "Overfull \\vbox") {
+			t.Errorf("%s に Overfull \\vbox がある", log)
+		}
+	}
+}
+
+// 縦の罫線のある表で、幅を指定した列（グリッド表の p 列）の幅は、罫線の太さの分を引いて割り振る
+// （引かないと、表が本文の幅から罫線の分だけはみ出し、Overfull \hbox が出る）。複数の列にまたがるセルも同じ
+func TestGridTableFitsLineWidth(t *testing.T) {
+	latexReady(t)
+	var body strings.Builder
+	body.WriteString("+----------------------+----------------------+--------------+\n| 列A                  | 列B                  | 列C          |\n+======================+======================+==============+\n")
+	for i := 0; i < 30; i++ {
+		body.WriteString("| " + strings.Repeat("ながいぶんしょう", 2) + "     | " + strings.Repeat("ながいぶんしょう", 2) + "     | みじかい     |\n")
+		body.WriteString("+----------------------+----------------------+--------------+\n")
+	}
+	body.WriteString("| 二つの列にまたがるセル。" + strings.Repeat("ながいぶんしょう", 3) + " | みじかい     |\n")
+	body.WriteString("+---------------------------------------------+--------------+\n")
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			work := filepath.Join(dir, "work")
+			input := filepath.Join(dir, "test.reportmd")
+			os.WriteFile(input, []byte("前。\n\n"+body.String()+"\n後。\n"), 0o644)
+			cfg := config.Default()
+			cfg.Table.Rules["vertical"] = "0.4pt"
+			cfg.Table.Rules["sides"] = "0.8pt"
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: cfg, WorkDir: work}); err != nil {
+				t.Fatal(err)
+			}
+			logs, _ := filepath.Glob(filepath.Join(work, "*.log"))
+			if len(logs) == 0 {
+				t.Fatal("LaTeX のログがない")
+			}
+			for _, name := range logs {
+				log, _ := os.ReadFile(name)
+				if strings.Contains(string(log), "Overfull \\hbox") {
+					t.Errorf("表が本文の幅からはみ出している（%s）", name)
+				}
+			}
+		})
+	}
+}
+
+// 脚注のある短い表は、脚注の文の高さも含めて、縮みしろを使えば入るかを調べる。入らないのに縮みしろを残すと、
+// 表を分割したページで、表の最後の行が脚注の上の空きに食い込む。セルの脚注のほか、p 列（区切り行の長い表）の
+// 脚注と、キャプション・見出し行の脚注（\footnotetext[番号] で出す）も数える
+func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
+	// 表の前の空き（spaces）は、判定から脚注の文の高さを外すと、表の最後の行が脚注の上の空きに食い込む値にする
+	// （食い込むのは、空きが狭い範囲にあるときだけ。セル・p 列は 180〜182pt と 209〜211pt、キャプションと
+	// 見出し行は 215.75〜216.5pt。表や脚注の組み方を変えると範囲がずれるので、判定を外した版で確かめ直す）
+	cases := []struct {
+		name, caption, head, sep, row string
+		notes                         []string
+		spaces                        []string
+	}{
+		{"セル", "上のキャプション", "| 列A | 列B |", "|---|---|", "| 行%[1]d[^n%[1]d] | あ |",
+			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"180.5", "181", "181.5", "182", "209.5", "210", "210.5", "211"}},
+		{"p列", "上のキャプション", "| 列A | 列B |", "|" + strings.Repeat("-", 40) + "|" + strings.Repeat("-", 40) + "|", "| 行%[1]d[^n%[1]d] | あ |",
+			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"180.5", "181", "181.5", "182", "209.5", "210", "210.5", "211"}},
+		{"キャプションと見出し行", "上のキャプション[^c]", "| 列A[^h1] | 列B[^h2] |", "|---|---|", "| 行%[1]d | あ |",
+			[]string{"c", "h1", "h2"}, []string{"215.75", "216", "216.25", "216.5"}},
+	}
+	for _, c := range cases {
+		for _, space := range c.spaces {
+			t.Run(c.name+"・"+space, func(t *testing.T) {
+				t.Parallel()
+				var text strings.Builder
+				for i := 0; i < 8; i++ {
+					text.WriteString(strings.Repeat("ほんぶんの文章です。", 7) + "\n\n")
+				}
+				fmt.Fprintf(&text, "```{=latex}\n\\vspace*{%spt}\n```\n\n![t:%s]\n\n%s\n%s\n", space, c.caption, c.head, c.sep)
+				for r := 1; r <= 8; r++ {
+					fmt.Fprintf(&text, c.row+"\n", r)
+				}
+				text.WriteString("\nあとのだんらく。\n\n")
+				for _, n := range c.notes {
+					fmt.Fprintf(&text, "[^%s]: きゃくちゅう%s。\n\n", n, n)
+				}
+				dir := t.TempDir()
+				input := filepath.Join(dir, "test.reportmd")
+				output := filepath.Join(dir, "test.pdf")
+				os.WriteFile(input, []byte(text.String()), 0o644)
+				if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				lastRow, firstNote := 0.0, 0.0
+				for _, m := range word.FindAllStringSubmatch(string(out), -1) {
+					top, _ := strconv.ParseFloat(m[1], 64)
+					bottom, _ := strconv.ParseFloat(m[2], 64)
+					if strings.HasPrefix(m[3], "行") && bottom > lastRow {
+						lastRow = bottom
+					}
+					if strings.HasPrefix(m[3], "きゃくちゅう") && (firstNote == 0 || top < firstNote) {
+						firstNote = top
+					}
+				}
+				if lastRow == 0 || firstNote == 0 {
+					t.Fatalf("1ページ目に表の行か脚注がない")
+				}
+				// 縮みしろを使わずに組んだときの間は約 10pt。食い込むと約 5pt になる
+				if firstNote-lastRow < 9.5 {
+					t.Errorf("表の最後の行と脚注の間が狭い（%.1fpt）", firstNote-lastRow)
+				}
+			})
+		}
+	}
+}
+
+// 表の中の脚注の文も、本文の脚注と同じ行送りで組む（表の文字の行送り \linespread{1} を脚注に持ち込まない）
+func TestTableFootnoteLineSpacing(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	// 脚注の文は2行（5つの脚注が1ページめに余裕をもって収まるよう、長くしすぎない）
+	long := strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 5)
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			// キャプション・見出し行・セル（l 列）・p 列（区切り行が長い表）の脚注を、それぞれ本文の脚注と比べる
+			p := strings.Repeat("-", 40)
+			text := "本文[^a]。\n\n![t:キャプション[^c]]\n\n| 列A[^h] | 列B |\n|---|---|\n| 行1[^b] | あ |\n\n" +
+				"| 列C | 列D |\n|" + p + "|" + p + "|\n| 行2[^p] | い |\n\n[^a]: ほんぶん" + long +
+				"\n\n[^c]: きゃぷしょん" + long + "\n\n[^h]: みだし" + long + "\n\n[^b]: せる" + long + "\n\n[^p]: ぴーれつ" + long + "\n"
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-f", "1", "-l", "1", "-bbox", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 脚注の文の各行の上端（脚注の番号の分だけずれた語は、同じ行として数えない）
+			word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
+			names := []string{"ほんぶん", "きゃぷしょん", "みだし", "せる", "ぴーれつ"}
+			lines := map[string][]float64{}
+			heights := map[string]float64{} // 脚注の文の最初の語の高さ（文字の大きさ）
+			cur := ""
+			for _, m := range word.FindAllStringSubmatch(string(out), -1) {
+				y, _ := strconv.ParseFloat(m[1], 64)
+				y1, _ := strconv.ParseFloat(m[2], 64)
+				found := false
+				for _, name := range names {
+					if strings.HasPrefix(m[3], name) {
+						cur, found = name, true
+						if _, ok := heights[name]; !ok {
+							heights[name] = y1 - y
+						}
+					}
+				}
+				if cur == "" || !found && !strings.Contains(m[3], "きゃくちゅう") {
+					continue
+				}
+				if n := len(lines[cur]); n == 0 || y-lines[cur][n-1] > 3 {
+					lines[cur] = append(lines[cur], y)
+				}
+			}
+			if len(lines["ほんぶん"]) < 2 {
+				t.Fatalf("本文の脚注の文の行が足りない（%v）", lines["ほんぶん"])
+			}
+			body := lines["ほんぶん"][1] - lines["ほんぶん"][0]
+			for _, name := range names[1:] {
+				if _, ok := heights[name]; !ok {
+					t.Errorf("表の脚注（%s）の文が1ページめにない", name)
+					continue
+				}
+				if d := heights[name] - heights["ほんぶん"]; d < -0.3 || d > 0.3 {
+					t.Errorf("表の脚注（%s）の文字の高さ（%.1fpt）が本文の脚注（%.1fpt）と違う", name, heights[name], heights["ほんぶん"])
+				}
+				if len(lines[name]) < 2 {
+					t.Errorf("表の脚注（%s）の文の行が足りない（%v）", name, lines[name])
+					continue
+				}
+				if d := lines[name][1] - lines[name][0] - body; d < -0.3 || d > 0.3 {
+					t.Errorf("表の脚注（%s）の行送り（%.1fpt）が本文の脚注（%.1fpt）と違う", name, lines[name][1]-lines[name][0], body)
+				}
+			}
+		})
+	}
+}
+
+// width: full の表（xltabular）でも、本文の行の脚注の文は、その行と同じページに出す
+func TestFullWidthTableFootnotesOnSamePage(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, space := range []string{"150", "190", "230"} {
+		t.Run(space, func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < 8; i++ {
+				text.WriteString(strings.Repeat("ほんぶんの文章です。", 7) + "\n\n")
+			}
+			fmt.Fprintf(&text, "```{=latex}\n\\vspace*{%spt}\n```\n\n![t:上のキャプション]\n\n| 列A | 列B |\n|---|---|\n", space)
+			for r := 1; r <= 8; r++ {
+				fmt.Fprintf(&text, "| 行%d[^n%d] | あ |\n", r, r)
+			}
+			text.WriteString("\nあとのだんらく。\n\n")
+			for r := 1; r <= 8; r++ {
+				fmt.Fprintf(&text, "[^n%d]: きゃくちゅう%d。\n\n", r, r)
+			}
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = "full"
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// pdftotext は、脚注の番号の前などに空白を入れるので、空白と改行を除いて探す
+			pages := strings.Split(strings.NewReplacer(" ", "", "\n", "").Replace(string(out)), "\f")
+			pageOf := func(s string) int {
+				for i, page := range pages {
+					if strings.Contains(page, s) {
+						return i + 1
+					}
+				}
+				return 0
+			}
+			for r := 1; r <= 8; r++ {
+				row, note := pageOf(fmt.Sprintf("行%d", r)), pageOf(fmt.Sprintf("きゃくちゅう%d。", r))
+				if row == 0 || row != note {
+					t.Errorf("行%d（%dページ目）と脚注の文（%dページ目）が別のページにある", r, row, note)
+				}
+			}
+		})
+	}
+}
+
+// 表の終わりでページを組み直すときは、\maxdepth を表の前の値に戻す（longtable は表の脚があると 0 にするので、
+// そのままだと、表のあとの段落の最後の行の深さがページの下端に収まらず、段落が次のページに送られる）
+func TestLongTableRestoresMaxDepth(t *testing.T) {
+	latexReady(t)
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	input := filepath.Join(dir, "test.reportmd")
+	os.WriteFile(input, []byte("前。\n\n```{=latex}\n\\tracingpages=1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n後。\n"), 0o644)
+	if _, err := Run(Options{Input: input, Output: filepath.Join(dir, "test.pdf"), Config: config.Default(), WorkDir: work}); err != nil {
+		t.Fatal(err)
+	}
+	logs, _ := filepath.Glob(filepath.Join(work, "*.log"))
+	found := false
+	for _, name := range logs {
+		log, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(log), "max depth=") {
+			found = true
+		}
+		if strings.Contains(string(log), "max depth=0.0") {
+			t.Errorf("\\maxdepth が 0 のままページを組んだ（%s）", name)
+		}
+	}
+	if !found {
+		t.Fatal("ログにページの組み立ての記録（\\tracingpages）がない")
+	}
+}
+
+// 段落の見出し（####）の直後の表も、見出しと表の最初のまとまりが入らなければ、一緒に次のページに送る
+func TestLongTableAfterRunInHeading(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	paragraph := strings.Repeat("ほんぶんの文章です。", 30) + "\n\n"
+	var rows strings.Builder
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&rows, "| r%d | x |\n", i)
+	}
+	for n := 9; n <= 11; n++ {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			text := strings.Repeat(paragraph, n) + "#### 小見出し\n\n| 列 | B |\n|---|---|\n" + rows.String() + "\n後。\n"
+			os.WriteFile(input, []byte(text), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstRow := regexp.MustCompile(`(?m)^r1$`)
+			for i, page := range strings.Split(string(out), "\f") {
+				if strings.Contains(page, "小見出し") && !firstRow.MatchString(page) {
+					t.Errorf("見出しだけが %d ページ目に残った", i+1)
+				}
+			}
+		})
 	}
 }
