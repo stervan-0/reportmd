@@ -1250,3 +1250,65 @@ func TestLongTableAfterRunInHeading(t *testing.T) {
 		})
 	}
 }
+
+// 表の行の長い脚注の文を、ページの組み立てで分けたとき（表がページの下で終わる）も、行とその脚注の文を同じページに出す
+// （表の終わりで longtable がページを組み直すと、分けた残りの脚注の高さで \pagegoal が減って、最後の行だけが次のページに移る）
+func TestTableLongFootnotesSplitAtTableEnd(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	for _, width := range []string{"auto", "full"} {
+		for _, space := range []string{"14", "16", "19"} {
+			t.Run(width+"/"+space, func(t *testing.T) {
+				t.Parallel()
+				var text strings.Builder
+				for i := 0; i < 8; i++ {
+					text.WriteString(strings.Repeat("ほんぶんの文章です。", 7) + "\n\n")
+				}
+				fmt.Fprintf(&text, "```{=latex}\n\\vspace*{%spt}\n```\n\n![t:上のキャプション]\n\n| 列A | 列B |\n|---|---|\n", space)
+				for r := 1; r <= 8; r++ {
+					fmt.Fprintf(&text, "| 行%d[^n%d] | あ |\n", r, r)
+				}
+				text.WriteString("\nあとのだんらくいち。\n\n")
+				for r := 1; r <= 8; r++ {
+					fmt.Fprintf(&text, "[^n%d]: きゃくちゅう%d。%s\n\n", r, r, strings.Repeat("ながいきゃくちゅうのぶんしょうです。", 4))
+				}
+				dir := t.TempDir()
+				input := filepath.Join(dir, "test.reportmd")
+				output := filepath.Join(dir, "test.pdf")
+				os.WriteFile(input, []byte(text.String()), 0o644)
+				cfg := config.Default()
+				cfg.Table.Width = width
+				if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+					t.Fatal(err)
+				}
+				out, err := exec.Command("pdftotext", output, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				pages := strings.Split(strings.NewReplacer(" ", "", "\n", "").Replace(string(out)), "\f")
+				pageOf := func(s string) int {
+					for i, page := range pages {
+						if strings.Contains(page, s) {
+							return i + 1
+						}
+					}
+					return 0
+				}
+				for r := 1; r <= 8; r++ {
+					row, note := pageOf(fmt.Sprintf("行%d", r)), pageOf(fmt.Sprintf("きゃくちゅう%d。", r))
+					if row == 0 || row != note {
+						t.Errorf("行%d（%dページ目）と脚注の文（%dページ目）が別のページにある", r, row, note)
+					}
+				}
+				// 脚注の文を実際にページで分けている（分けた残りだけが、表のあとの段落と一緒に次のページにある）ことも確かめる。
+				// フォントの寸法などが変わって分けなくなると、この場合を確かめられないため
+				after := pageOf("あとのだんらくいち。")
+				if after < 2 || !strings.Contains(pages[after-1], "ながいきゃくちゅうのぶんしょうです。") || strings.Contains(pages[after-1], "きゃくちゅう8。") {
+					t.Errorf("脚注の文をページで分けていない（表のあとの段落は %d ページ目）", after)
+				}
+			})
+		}
+	}
+}
