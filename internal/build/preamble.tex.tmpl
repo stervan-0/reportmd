@@ -24,7 +24,7 @@
 \newfontfamily\reportmdheadlatin{ {{- .HeadingFont -}} }{{if .HeadingBold}}[AutoFakeBold=2.5]{{end}}
 \newCJKfontfamily\reportmdheadcjk{ {{- .HeadingFont -}} }{{if .HeadingBold}}[AutoFakeBold=2.5]{{end}}
 \makeatletter
-\newcommand{\reportmdheading}[2]{\reportmdheadlatin\reportmdheadcjk{{if .HeadingBold}}\bfseries{{end}}\fontsize{#1}{#2}\selectfont}
+\newcommand{\reportmdheading}[2]{\reportmdheadlatin\reportmdheadcjk{{if .HeadingBold}}\bfseries{{end}}\fontsize{#1}{#2}\selectfont\reportmd@headfirstline}
 \renewcommand{\@seccntformat}[1]{\csname the#1\endcsname\hspace{1em}}
 {{- if .HeadingRules}}
 % 見出しの下の線（#1：文字との間、#2：太さ、#3：\@startsection が続けて書く見出しの本体）。
@@ -116,18 +116,33 @@
 \patchcmd{\LT@start}{\maxdepth\z@}{\edef\reportmd@restoremaxdepth{\maxdepth\the\maxdepth\relax}\maxdepth\z@}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\endlongtable}{\endgraf\penalty -\LT@end@pen}{\reportmd@restoremaxdepth\endgraf\penalty -\LT@end@pen}{}{\reportmd@patchfailed{\string\endlongtable}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
-% 使っても入らないように空きを足して、見出しの前で改ページさせる。見出し（\reportmd@headstart から今まで。
+% 使っても入らないように空き（このページの残りと縮みしろより 1sp 大きい）を足して、見出しの前で改ページさせる。
+% 空きは、それ以上大きくしない（見出しと一緒に送った次のページでも、この改ページの位置（\penalty9999）が
+% もう一度調べられる。空きが大きくページがほぼ埋まると、表の中の位置より良いとみなされ、見出しだけのページになる）。
+% 見出し（\reportmd@headstart から今まで。
 % 見出しのあとでページが変わっていれば（\c@page で調べる）、ページの初めから）と一緒には次のページにも入らないときは、
 % 送っても収まらないので、longtable のとおり見出しのあとで改ページする
 \newdimen\reportmd@headstart
 % 見出しが続くとき（直前が見出しで \@nobreak のとき）は、最初の見出しの前の位置のままにする
 \def\reportmd@headpage{0}
 \pretocmd{\@startsection}{\par\if@nobreak\else\global\reportmd@headstart\pagetotal\xdef\reportmd@headpage{\the\c@page}\fi}{}{\reportmd@patchfailed{\string\@startsection}}
+% 見出しの前の空き（\addvspace）は、見出しと一緒に次のページに送ると消えるので、見出しの高さに数えない。
+% 空きはまだページに移っていない（\pagetotal に入っていない）ので、その大きさ（\lastskip）を足す。
+% ページがまだ空（\pagegoal が \maxdimen）なら、空きは捨てられるので足さない
+\patchcmd{\@startsection}{\addvspace\@tempskipa}{\addvspace\@tempskipa
+  \ifdim\pagegoal=\maxdimen\else\global\reportmd@headstart\pagetotal\global\advance\reportmd@headstart\lastskip\fi}{}{\reportmd@patchfailed{\string\@startsection}}
+% 見出しの最初の行も、ページの途中では前の行から見出しの行送り（\baselineskip）の位置に置くが、ページの先頭では
+% \topskip の位置（行の高さが \topskip より高ければ、その高さ）に置く。見出しの書式（\reportmdheading）を選んだあとで、
+% その差を引く。行の高さは、文字ごとに違うので、漢字の上端より高い文字の大きさの 0.88 倍とみなす
+% （高めに見積もるほど差は小さくなり、見出しを送らない側に外れる）
+\def\reportmd@headfirstline{\if@nobreak\else\ifdim\pagegoal=\maxdimen\else
+  \@tempdima\topskip\dimen@.88\dimexpr\f@size\p@\relax\ifdim\dimen@>\@tempdima\@tempdima\dimen@\fi
+  \global\advance\reportmd@headstart\baselineskip\global\advance\reportmd@headstart-\@tempdima\fi\fi}
 \newcommand{\reportmdtablepush}{\dimen@ii\dimen@\advance\dimen@ii\pagegoal\advance\dimen@ii-\pagetotal
   \@tempdima\pagetotal\ifnum\c@page=\reportmd@headpage\relax\advance\@tempdima-\reportmd@headstart\fi
   \advance\@tempdima\dimen@ii
   \ifdim\@tempdima>\textheight\vfil\break\else
-    \advance\dimen@ii\pageshrink\advance\dimen@ii\@ne sp\kern\dimen@ii\penalty9999\kern-\dimen@ii\fi}
+    \dimen@ii\pagegoal\advance\dimen@ii-\pagetotal\advance\dimen@ii\pageshrink\advance\dimen@ii\@ne sp\kern\dimen@ii\penalty9999\kern-\dimen@ii\fi}
 \makeatother
 % xltabular は、読み込んだときの \LT@start を使うので、上の変更のあとで読み込む
 \usepackage{xltabular}
@@ -190,20 +205,17 @@
 \newbox\reportmdcaptionbox
 % 脚注：キャプションと見出し行の脚注の文は、箱の中や、longtable がしまう見出しの中では出力されないので、集めて
 % （\reportmdcollectnotes）、表の本文の最初の行として出す（\reportmdtablenotes）。集めるのは longtable の p 列と同じ
-% \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、集める先（\reportmd@ftntarget）だけを変える。
-% xltabular（\reportmdxltabular）でも、longtable と同じく脚注の文を行ごとに出す（tabularx のように表のあとにまとめて
-% 出すと、表を分割するときに脚注の文の高さが数えられず、脚注の番号と文が別のページになる）
+% \LT@p@ftntext（hyperref が脚注のリンクの行き先を付けたもの）で、集める先（\reportmd@ftn）だけを変える。
+% xltabular（width が full の表）でも、本文の列はすべて X 列か p 列なので、セルの脚注の文は longtable の p 列と同じく
+% 行ごとに出る（tabularx のように \TX@ftn に集めて表のあとにまとめて出すことはない）
 \newtoks\reportmd@ftn
-\let\reportmd@ftntarget\reportmd@ftn
 \AtBeginDocument{\let\reportmd@LTftntext\LT@p@ftntext\let\reportmd@bodystretch\baselinestretch}
 \long\def\reportmd@ftntext#1{\begingroup\toks@\expandafter{\the\LT@p@ftn}%
-  \global\LT@p@ftn\expandafter{\the\reportmd@ftntarget}\reportmd@LTftntext{#1}%
-  \global\reportmd@ftntarget\expandafter{\the\LT@p@ftn}\global\LT@p@ftn\expandafter{\the\toks@}\endgroup}
+  \global\LT@p@ftn\expandafter{\the\reportmd@ftn}\reportmd@LTftntext{#1}%
+  \global\reportmd@ftn\expandafter{\the\LT@p@ftn}\global\LT@p@ftn\expandafter{\the\toks@}\endgroup}
 \newcommand{\reportmdcollectnotes}{\let\@footnotetext\reportmd@ftntext}
 \newif\ifreportmd@trial
 \newcommand{\reportmdtablenotes}{\noalign{\ifreportmd@trial\else\the\reportmd@ftn\global\reportmd@ftn{}\fi}}
-% xltabular：最後の組みでも脚注の文を \TX@ftn に集めず、そのまま出す
-\newcommand{\reportmdxltabular}{\let\TX@ftntext\@footnotetext\let\TX@xftntext\@xfootnotenext}
 % tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
 \patchcmd{\TX@trial}{\let\@footnotetext\TX@trial@ftn}{\let\@footnotetext\TX@trial@ftn\let\LT@p@ftntext\TX@trial@ftn
   \let\reportmdcollectnotes\relax\reportmd@trialtrue}{}{\reportmd@patchfailed{\string\TX@trial}}

@@ -169,8 +169,8 @@ var filterCases = []filterCase{
 		has: []string{`\begin{longtable}`}},
 	{name: "引用の最初の表は分割する表", rmd: "> | a | b |\n> |---|---|\n> | 1 | 2 |\n", format: "latex",
 		has: []string{`\begin{longtable}`}},
-	{name: "width full は脚注を tabularx に集める", rmd: "| a | b |\n|---|---|\n| 1 | 2 |\n", format: "latex", settings: map[string]any{"table_width": "full"},
-		has: []string{`\reportmdxltabular\begin{xltabular}`}},
+	{name: "width full は xltabular", rmd: "| a | b |\n|---|---|\n| 1 | 2 |\n", format: "latex", settings: map[string]any{"table_width": "full"},
+		has: []string{`\begin{xltabular}{\linewidth}`}},
 	{name: "箇条書きの最初の引用の中の表は tabular", rmd: "- > | a | b |\n  > |---|---|\n  > | 1 | 2 |\n", format: "latex",
 		has: []string{`\begin{tabular}`}, hasNot: []string{"longtable"}},
 	{name: "項目の最初の生の LaTeX の後の表は tabular", rmd: "- ```{=latex}\n  \\small\n  ```\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n", format: "latex",
@@ -213,7 +213,7 @@ var filterCases = []filterCase{
 	{name: "セルのインライン書式", rmd: "![t]\n| a | b |\n|---|---|\n| **太字** | $x^2$ |\n", format: "latex", has: []string{`\textbf{太字} & \(x^2\) \\`}},
 	{name: "width full は xltabular", rmd: "![t:結果]\n" + threeRows, format: "latex", settings: map[string]any{"table_width": "full"}, has: []string{`\begin{xltabular}{\linewidth}{!{\reportmdvside}>{\raggedright\arraybackslash}X!{\reportmdvrule}>{\raggedleft\arraybackslash}X!{\reportmdvside}}`, `\end{xltabular}`}},
 	{name: "脚注の中の width full は tabularx", rmd: "本文[^1]\n\n[^1]: 脚注\n\n    | a | b |\n    |---|---|\n    | 1 | 2 |\n", format: "latex", settings: map[string]any{"table_width": "full"}, has: []string{`\begin{tabularx}{\linewidth}`}},
-	{name: "![t] のない表も同じ形・番号なし", rmd: threeRows, format: "latex", has: []string{`\begin{longtable}`}, hasNot: []string{"表1", "reportmdtablecaption", "reportmdcaption"}},
+	{name: "![t] のない表も同じ形・番号なし", rmd: threeRows, format: "latex", has: []string{`\begin{longtable}`}, hasNot: []string{"表1", "reportmdcaption"}},
 	{name: "標準のキャプションはそのまま", rmd: threeRows + "\n: 標準のキャプション\n", format: "latex", hasNot: []string{"表1"}, order: []string{`\reportmdcaptionbegin{t}標準のキャプション\reportmdcaptionend`, `\begin{longtable}`, `\reportmdcaptiontop{2}`}},
 
 	// 参照

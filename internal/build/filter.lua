@@ -1003,7 +1003,7 @@ local function latex_longtable(tbl, caption_position)
 
   local lines = {}
   if stretch then
-    lines[1] = '\\reportmdxltabular\\begin{xltabular}{\\linewidth}{' .. spec .. '}'
+    lines[1] = '\\begin{xltabular}{\\linewidth}{' .. spec .. '}'
   else
     lines[1] = '\\begin{longtable}{' .. spec .. '}'
   end
@@ -1128,7 +1128,7 @@ local function latex_unsplit_table(tbl, caption, position)
 end
 
 -- LaTeX：表とキャプションを、設定の位置（中央・左）に置く（配置は preamble.tex.tmpl の \LTleft・\LTright）。
--- キャプションは、表の前に本文の書式で組んでおき（\reportmdtablecaption）、表の中に置く。
+-- キャプションは、表の前に本文の書式で箱に組んでおき（\reportmdcaptionbegin・\reportmdcaptionend）、表の中の行に置く。
 -- キャプションと表の間には本文の半行ぶんの空きを入れる。caption が nil なら、表だけを置く。
 local function latex_table(tbl, caption, position)
   if has_class(tbl, UNSPLIT) then

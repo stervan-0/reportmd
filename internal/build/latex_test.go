@@ -437,6 +437,59 @@ func TestLongTableAfterLargeHeading(t *testing.T) {
 	}
 }
 
+// 見出しのあとの、最初のまとまりが高い表で、見出しと最初のまとまりが次のページに一緒に入るなら、
+// 見出しだけを前のページに残さない（見出しの前の空きと、見出しの最初の行の行送りは、ページの先頭では
+// 消えるので、見出しの高さに数えない）
+func TestLongTableHeadingMovesWithTallFirstChunk(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	// 2行目の高さ（pt）。どちらも、見出しと最初のまとまり（見出し行・1行目・2行目）が次のページに入る
+	for _, rule := range []string{"20", "44"} {
+		t.Run(rule, func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for i := 0; i < 30; i++ {
+				fmt.Fprintf(&text, "段落%d。ほんぶんのぶんしょうです。\n\n", i)
+			}
+			text.WriteString("# 表の節\n\n")
+			sep := "+------+" + strings.Repeat("-", 60) + "+\n"
+			row := func(a, b string) string { return fmt.Sprintf("|%-6s|%-60s|\n", a, b) }
+			text.WriteString(sep + row("A", "B") + strings.ReplaceAll(sep, "-", "="))
+			for i := 0; i < 96; i++ {
+				text.WriteString(row(fmt.Sprintf("g%d", i), ""))
+			}
+			text.WriteString(sep + row("second", "`\\rule{0pt}{"+rule+"pt}`{=latex}") + sep)
+			// 最後の2行の間では分割しないので、2行目のあとに2行置く
+			text.WriteString(row("third", "") + sep + row("fourth", "") + sep + "\n後ろ。\n")
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(text.String()), 0o644)
+			if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := strings.Split(string(out), "\f")
+			pageOf := func(s string) int {
+				for i, page := range pages {
+					if strings.Contains(page, s) {
+						return i + 1
+					}
+				}
+				return 0
+			}
+			if h, g, s := pageOf("表の節"), pageOf("g0"), pageOf("second"); h == 0 || h != g || g != s {
+				t.Errorf("見出しが %d ページ目、表の1行目が %d ページ目、2行目が %d ページ目", h, g, s)
+			}
+		})
+	}
+}
+
 // 表の文字を小さくしても、キャプションは本文の大きさで組む
 func TestTableCaptionUsesBodyFont(t *testing.T) {
 	latexReady(t)
@@ -935,17 +988,20 @@ func TestShortTableWithFootnotesKeepsFootnoteGap(t *testing.T) {
 		t.Skip("pdftotext がありません")
 	}
 	word := regexp.MustCompile(`yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)<`)
+	// 表の前の空き（spaces）は、判定から脚注の文の高さを外すと、表の最後の行が脚注の上の空きに食い込む値にする
+	// （食い込むのは、空きが狭い範囲にあるときだけ。セル・p 列は 180〜182pt と 209〜211pt、キャプションと
+	// 見出し行は 215.75〜216.5pt。表や脚注の組み方を変えると範囲がずれるので、判定を外した版で確かめ直す）
 	cases := []struct {
 		name, caption, head, sep, row string
 		notes                         []string
 		spaces                        []string
 	}{
 		{"セル", "上のキャプション", "| 列A | 列B |", "|---|---|", "| 行%[1]d[^n%[1]d] | あ |",
-			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"189", "190", "191", "216", "217", "218"}},
+			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"180.5", "181", "181.5", "182", "209.5", "210", "210.5", "211"}},
 		{"p列", "上のキャプション", "| 列A | 列B |", "|" + strings.Repeat("-", 40) + "|" + strings.Repeat("-", 40) + "|", "| 行%[1]d[^n%[1]d] | あ |",
-			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"189", "191", "216", "218"}},
+			[]string{"n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"}, []string{"180.5", "181", "181.5", "182", "209.5", "210", "210.5", "211"}},
 		{"キャプションと見出し行", "上のキャプション[^c]", "| 列A[^h1] | 列B[^h2] |", "|---|---|", "| 行%[1]d | あ |",
-			[]string{"c", "h1", "h2"}, []string{"218", "219", "220"}},
+			[]string{"c", "h1", "h2"}, []string{"215.75", "216", "216.25", "216.5"}},
 	}
 	for _, c := range cases {
 		for _, space := range c.spaces {
