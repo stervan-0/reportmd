@@ -52,6 +52,11 @@ func runLaTeX(dir, input, output, source string, reused bool) (int, error) {
 //     （PDF ビューアーなど）が output を開いているためと考えて ErrOutputInUse を返す（Windows では、
 //     開いているファイルを置き換えられない）。閉じるように知らせるメッセージは CLI が作る。
 //   - Windows のアクセス拒否で output が読み取り専用なら、そう示す。
+//
+// 共有違反を読み取り専用より先に見るのは、共有違反ならファイルを開いているのは確かだから
+// （読み取り専用でもあれば、閉じてからもう一度実行したときに、読み取り専用と示す）。
+// アクセス拒否は、書き込みを禁じた ACL や、ほかのユーザーのファイルなどでも起き、それとは
+// 見分けられない。そのときも開いているとするが、メッセージは「開いている場合は」と言い切らない。
 func writePDFError(output string, err error) error {
 	var linkErr *os.LinkError
 	if errors.As(err, &linkErr) && linkErr.Op == "rename" {

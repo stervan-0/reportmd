@@ -655,8 +655,7 @@ func TestWatchOutputInUse(t *testing.T) {
 	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"
 	contains(t, "エラー", errOut.String(), want)
 
-	// 保存し直したら、生成し直す
-	time.Sleep(20 * time.Millisecond)
+	// 保存し直したら、生成し直す（大きさが変わるので、すぐに保存しても変更を検出できる）
 	writeFile(t, dir, "report.reportmd", "保存し直した本文\n")
 	if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
 		t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())

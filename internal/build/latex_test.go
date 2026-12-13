@@ -89,13 +89,43 @@ func TestWritePDFError(t *testing.T) {
 		}
 	}
 
-	// 出力先がディレクトリなら、そう示す
+	// 出力先がディレクトリなら、そう示す（Linux などの os.Rename は EEXIST を返す。Windows のアクセス拒否は
+	// inuse_windows_test.go で確かめる）
 	sub := filepath.Join(dir, "sub.pdf")
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := writePDFError(sub, rename(sub, syscall.EISDIR)); got.Error() != "sub.pdf はディレクトリなので、PDF を書き込めません" || errors.Is(got, ErrOutputInUse) {
+	if got := writePDFError(sub, rename(sub, syscall.EEXIST)); got.Error() != "sub.pdf はディレクトリなので、PDF を書き込めません" || errors.Is(got, ErrOutputInUse) {
 		t.Errorf("ディレクトリ: %q", got)
+	}
+}
+
+// TestWritePDFErrorRealRename は、実際の copyAtomic のエラーで writePDFError を確かめる
+// （手で作ったエラーではなく、os.Rename が返す形のエラーでも判定できること）。
+func TestWritePDFErrorRealRename(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.pdf")
+	if err := os.WriteFile(src, []byte("%PDF-new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 出力先がディレクトリ（中にファイルがあっても、空でも）
+	output := filepath.Join(dir, "out.pdf")
+	if err := os.MkdirAll(filepath.Join(output, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := copyAtomic(src, output)
+	if err == nil {
+		t.Fatal("ディレクトリには書き込めないはず")
+	}
+	if got := writePDFError(output, err); got.Error() != "out.pdf はディレクトリなので、PDF を書き込めません" || errors.Is(got, ErrOutputInUse) {
+		t.Errorf("%q（元のエラー: %v）", got, err)
+	}
+	// 一時ファイルを残さない
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("一時ファイルが残っている: %s", e.Name())
+		}
 	}
 }
 
