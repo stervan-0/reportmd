@@ -135,6 +135,24 @@ jobs:
       - name: テスト
         run: make test
 
+  # Windows だけで動くテスト（開いている PDF を上書きできないときの判定。internal/build/inuse_windows_test.go）を、
+  # 実際の Windows で動かす。Pandoc・XeLaTeX を使うテストは、ないので飛ばされる
+  test-windows:
+    needs: tag
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.tag.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.RELEASE_GO_VERSION }}
+
+      - name: テスト
+        run: go test -run 'WritePDFError|CopyAtomic' ./internal/build
+
   binaries:
     needs: tag
     runs-on: ubuntu-latest
@@ -214,7 +232,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [tag, test-min-go, binaries, vscode]
+    needs: [tag, test-min-go, test-windows, binaries, vscode]
     runs-on: ubuntu-latest
     permissions:
       contents: write

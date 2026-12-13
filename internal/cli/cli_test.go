@@ -630,6 +630,26 @@ func TestBuildOutputInUse(t *testing.T) {
 	contains(t, "エラー", errOut.String(), want)
 }
 
+// TestBuildOutputInUseKeepTemp は、--keep-temp で一時ファイルを残したときは、閉じるように知らせるときも、
+// 残した場所を示すことを確かめる。
+func TestBuildOutputInUseKeepTemp(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	kept := filepath.Join(dir, "kept")
+	var out, errOut syncBuffer
+	c := &CLI{Stdout: &out, Stderr: &errOut, runBuild: func(o build.Options) (*build.Result, error) {
+		if !o.KeepTemp {
+			t.Error("--keep-temp を渡す")
+		}
+		return &build.Result{TempDir: kept}, &build.Error{Message: "PDF を書き込めません（rename: Access is denied.）", Err: build.ErrOutputInUse}
+	}}
+	if code := c.Run([]string{"build", input, "--keep-temp"}); code != 1 {
+		t.Fatalf("1 を返す: %s", errOut.String())
+	}
+	contains(t, "エラー", errOut.String(), "閉じてからもう一度実行してください")
+	contains(t, "一時ファイル", errOut.String(), "一時ファイルを残しました: "+kept)
+}
+
 func TestWatchOutputInUse(t *testing.T) {
 	dir := t.TempDir()
 	input := writeFile(t, dir, "report.reportmd", "本文\n")

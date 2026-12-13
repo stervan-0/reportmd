@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestWritePDFErrorWindows(t *testing.T) {
@@ -42,5 +43,57 @@ func TestWritePDFErrorWindows(t *testing.T) {
 	}
 	if err := writePDFError(sub, rename(sub, errorAccessDenied)); errors.Is(err, ErrOutputInUse) || !strings.Contains(err.Error(), "sub.pdf はディレクトリ") {
 		t.Errorf("ディレクトリ: %q", err)
+	}
+}
+
+// TestCopyAtomicOpenOutput は、出力先を実際に開いたまま copyAtomic を呼び、Windows が返すエラーで
+// 閉じるように知らせること、閉じればやり直しで書けることを確かめる。
+// Go の os.Open は FILE_SHARE_DELETE を付けずに開くので、PDF ビューアーが開いているのと同じく、
+// 名前の変更で置き換えられない。
+func TestCopyAtomicOpenOutput(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.pdf")
+	output := filepath.Join(dir, "test.pdf")
+	if err := os.WriteFile(src, []byte("%PDF-new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(output, []byte("%PDF-old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 開いたままなら、やり直しても書けず、閉じるように知らせる
+	f, err := os.Open(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = copyAtomic(src, output)
+	f.Close()
+	if err == nil {
+		t.Fatal("開いている出力先は置き換えられないはず")
+	}
+	if got := writePDFError(output, err); !errors.Is(got, ErrOutputInUse) {
+		t.Errorf("閉じるように知らせる: %q（元のエラー: %v）", got, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("一時ファイルが残っている: %s", e.Name())
+		}
+	}
+
+	// やり直している間に閉じれば、書ける（一瞬だけ開いているアプリへの対策）
+	f, err = os.Open(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(renameRetryInterval * 2)
+		f.Close()
+	}()
+	if err := copyAtomic(src, output); err != nil {
+		t.Fatalf("閉じたあとのやり直しで書けるはず: %v", err)
+	}
+	if data, _ := os.ReadFile(output); string(data) != "%PDF-new" {
+		t.Errorf("新しい内容になる: %q", data)
 	}
 }

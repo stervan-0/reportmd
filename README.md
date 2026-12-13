@@ -166,6 +166,7 @@ reportmd
 
 - フォルダに `.reportmd` がなければ、雛形（`report.reportmd`・`setting.json`・`references.bib`・`images/`）を作るか尋ねます。
 - `.reportmd` を PDF にしてビューアで開き、あとは `.reportmd`・画像・設定を保存するたびに PDF を作り直します（Ctrl+C で終了）。
+- Windows では、開いている PDF を置き換えられるビューア（SumatraPDF やブラウザーなど）を使ってください。Adobe Acrobat Reader のように PDF を開いたままにするビューアでは、作り直すたびに「上書きできません」のエラーになります（そのときは PDF を閉じてから、`.reportmd` をもう一度保存してください）。
 
 文書の拡張子は `.reportmd` です。0.1.0 の `.rmd` もそのまま使えます（`.rmd` は R Markdown と同じ拡張子なので、0.11.0 で変えました）。
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // texName は、作業ディレクトリに置く LaTeX のファイルの名前（拡張子なし）。
@@ -188,5 +189,25 @@ func copyAtomic(src, dst string) error {
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), dst)
+	return renameRetry(tmp.Name(), dst)
 }
+
+// renameRetry は、src の名前を dst に変える。Windows で、共有違反・アクセス拒否で失敗したときは、
+// 少し待って数回やり直す（ウイルス対策・検索のインデックス・OneDrive などが、出力先や一時ファイルを
+// 一瞬だけ開いていることがあるため）。それでも失敗すれば、最後のエラーを返す
+// （ほかのアプリが開いたままなら、writePDFError が閉じるように知らせる）。
+func renameRetry(src, dst string) error {
+	err := os.Rename(src, dst)
+	for i := 0; i < renameRetries && err != nil && (isSharingViolation(err) || isAccessDenied(err)); i++ {
+		time.Sleep(renameRetryInterval)
+		err = os.Rename(src, dst)
+	}
+	return err
+}
+
+// renameRetries・renameRetryInterval は、renameRetry がやり直す回数と間隔（合わせて約0.5秒。
+// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。
+const (
+	renameRetries       = 5
+	renameRetryInterval = 100 * time.Millisecond
+)

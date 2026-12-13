@@ -53,7 +53,8 @@ func (e *Error) Error() string { return e.Message }
 func (e *Error) Unwrap() error { return e.Err }
 
 // ErrOutputInUse は、出力先をほかのアプリ（PDF ビューアーなど）が開いていて置き換えられないことを表す（Windows で起きる）。
-// 利用者に見せるメッセージは CLI が作る（build と watch で、閉じたあとにすることが違うため）。
+// このエラーを包んだ *Error の Message は、CLI を通さずに使ったとき向けの「PDF を書き込めません（…）」で、
+// 閉じるように知らせるメッセージは CLI が作り直す（build と watch で、閉じたあとにすることが違うため）。
 var ErrOutputInUse = errors.New("出力先をほかのアプリが開いている")
 
 // Format は出力形式。
