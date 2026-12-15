@@ -74,6 +74,9 @@ func TestCopyAtomicOpenOutput(t *testing.T) {
 	if got := writePDFError(output, err); !errors.Is(got, ErrOutputInUse) {
 		t.Errorf("閉じるように知らせる: %q（元のエラー: %v）", got, err)
 	}
+	if data, _ := os.ReadFile(output); string(data) != "%PDF-old" {
+		t.Errorf("書けなければ、元の PDF のまま: %q", data)
+	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		if strings.HasSuffix(e.Name(), ".tmp") {
@@ -86,8 +89,9 @@ func TestCopyAtomicOpenOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 最初の失敗のあと、早めに閉じる（やり直しが終わるまでに、閉じるのが遅れないように）
 	go func() {
-		time.Sleep(renameRetryInterval * 2)
+		time.Sleep(renameRetryInterval / 2)
 		f.Close()
 	}()
 	if err := copyAtomic(src, output); err != nil {

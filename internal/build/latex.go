@@ -196,18 +196,27 @@ func copyAtomic(src, dst string) error {
 // 少し待って数回やり直す（ウイルス対策・検索のインデックス・OneDrive などが、出力先や一時ファイルを
 // 一瞬だけ開いていることがあるため）。それでも失敗すれば、最後のエラーを返す
 // （ほかのアプリが開いたままなら、writePDFError が閉じるように知らせる）。
+// 出力先がディレクトリや読み取り専用のファイルでも、Windows ではアクセス拒否になるので、同じだけ
+// やり直してから返す（仕様。docs/spec.md 4.6。理由を調べるのは writePDFError に任せ、ここでは見分けない）。
 func renameRetry(src, dst string) error {
-	err := os.Rename(src, dst)
-	for i := 0; i < renameRetries && err != nil && (isSharingViolation(err) || isAccessDenied(err)); i++ {
+	err := renameFile(src, dst)
+	for i := 0; i < renameRetries && err != nil && retryableRename(err); i++ {
 		time.Sleep(renameRetryInterval)
-		err = os.Rename(src, dst)
+		err = renameFile(src, dst)
 	}
 	return err
 }
 
+// renameFile・retryableRename は、renameRetry が名前を変える処理と、やり直すエラーかの判定
+// （テストで差し替えて、Windows 以外でもやり直しを確かめる）。
+var (
+	renameFile      = os.Rename
+	retryableRename = func(err error) bool { return isSharingViolation(err) || isAccessDenied(err) }
+)
+
 // renameRetries・renameRetryInterval は、renameRetry がやり直す回数と間隔（合わせて約0.5秒。
-// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。
-const (
+// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。テストで差し替える。
+var (
 	renameRetries       = 5
 	renameRetryInterval = 100 * time.Millisecond
 )

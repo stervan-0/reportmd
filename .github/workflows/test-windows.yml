@@ -1,28 +1,43 @@
-# Windows だけで動くテスト（開いている PDF を上書きできないときの判定。internal/build/inuse_windows_test.go）を、
-# push と pull request のたびに、実際の Windows で動かす。
-# リリースのときは release.yml の test-windows ジョブが、同じテストを動かす。
+# Windows でテストを動かす（開いている PDF を上書きできないときの判定など、Windows だけで動くテストを含む。
+# internal/build/inuse_windows_test.go）。Go のファイルなどを変えた push と pull request のたびに動く。
+# リリースのときは release.yml の test-windows ジョブが、同じテストを配る版の Go で動かす。
 # Pandoc・XeLaTeX は入れない（それらを使うテストは、ないので飛ばされる）。
 name: test-windows
 
 on:
   push:
     branches: ["**"]
-    paths:
+    paths: &paths
       - "**.go"
       - "go.mod"
+      - "go.sum"
+      # go:embed で埋め込むファイル（filter.lua・テンプレート・既定の設定など）
+      - "internal/**"
       - ".github/workflows/test-windows.yml"
   pull_request:
-    paths:
-      - "**.go"
-      - "go.mod"
-      - ".github/workflows/test-windows.yml"
+    paths: *paths
 
 permissions:
   contents: read
 
+# 同じブランチ（PR）に続けて push したら、前の実行は止める
+concurrency:
+  group: test-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test-windows:
+    # このリポジトリのブランチの PR は、push のほうで動くので、pull_request では fork からの PR だけ動かす
+    # （同じコミットを2回動かさない）
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # go.mod の版（使える最も古い版）と、配る実行ファイルを作る版
+        # （release.yml の RELEASE_GO_VERSION。上げるときは、ここも合わせる）
+        go: ["go.mod", "1.27.4"]
+    name: test-windows (Go ${{ matrix.go }})
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -30,11 +45,10 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.go == 'go.mod' && 'go.mod' || '' }}
+          go-version: ${{ matrix.go != 'go.mod' && matrix.go || '' }}
 
       # pwsh では、途中の go test の失敗を見逃すことがあるので、bash で動かす（-e で止まる）
       - name: テスト
         shell: bash
-        run: |
-          go test -v -run 'WritePDFError|CopyAtomic' ./internal/build
-          go test -v -run 'OutputInUse' ./internal/cli
+        run: go test ./...

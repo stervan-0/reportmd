@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"reportmd/internal/config"
 )
@@ -126,6 +127,43 @@ func TestWritePDFErrorRealRename(t *testing.T) {
 		if strings.HasSuffix(e.Name(), ".tmp") {
 			t.Errorf("一時ファイルが残っている: %s", e.Name())
 		}
+	}
+}
+
+func TestRenameRetry(t *testing.T) {
+	errBusy := errors.New("使用中")
+	errOther := errors.New("ほかのエラー")
+	setup := func(failures int, failErr error) *int {
+		t.Helper()
+		calls := 0
+		oldRename, oldRetryable, oldInterval := renameFile, retryableRename, renameRetryInterval
+		t.Cleanup(func() { renameFile, retryableRename, renameRetryInterval = oldRename, oldRetryable, oldInterval })
+		renameRetryInterval = time.Millisecond
+		retryableRename = func(err error) bool { return errors.Is(err, errBusy) }
+		renameFile = func(src, dst string) error {
+			calls++
+			if calls <= failures {
+				return &os.LinkError{Op: "rename", Old: src, New: dst, Err: failErr}
+			}
+			return nil
+		}
+		return &calls
+	}
+
+	// 一時的に使用中なら、やり直して書ける
+	calls := setup(3, errBusy)
+	if err := renameRetry("a", "b"); err != nil || *calls != 4 {
+		t.Errorf("やり直して書ける: %v（%d 回）", err, *calls)
+	}
+	// 使用中のままなら、最初の1回とやり直しの renameRetries 回で諦め、最後のエラーを返す
+	calls = setup(100, errBusy)
+	if err := renameRetry("a", "b"); !errors.Is(err, errBusy) || *calls != 1+renameRetries {
+		t.Errorf("諦める: %v（%d 回）", err, *calls)
+	}
+	// ほかのエラーは、やり直さない
+	calls = setup(100, errOther)
+	if err := renameRetry("a", "b"); !errors.Is(err, errOther) || *calls != 1 {
+		t.Errorf("やり直さない: %v（%d 回）", err, *calls)
 	}
 }
 
