@@ -32,7 +32,9 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # pwsh では、途中の go test の失敗を見逃すことがあるので、bash で動かす（-e で止まる）
       - name: テスト
+        shell: bash
         run: |
           go test -v -run 'WritePDFError|CopyAtomic' ./internal/build
           go test -v -run 'OutputInUse' ./internal/cli
