@@ -7,7 +7,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 func TestWritePDFErrorWindows(t *testing.T) {
@@ -89,13 +88,24 @@ func TestCopyAtomicOpenOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 最初の失敗のあと、早めに閉じる（やり直しが終わるまでに、閉じるのが遅れないように）
-	go func() {
-		time.Sleep(renameRetryInterval / 2)
-		f.Close()
-	}()
+	// 最初の失敗のときに閉じる（次のやり直しで書ける）。本物の os.Rename で、実際に一度失敗してから
+	// やり直したことも確かめる
+	calls := 0
+	oldRename := renameFile
+	t.Cleanup(func() { renameFile = oldRename })
+	renameFile = func(src, dst string) error {
+		calls++
+		err := os.Rename(src, dst)
+		if err != nil && calls == 1 {
+			f.Close()
+		}
+		return err
+	}
 	if err := copyAtomic(src, output); err != nil {
 		t.Fatalf("閉じたあとのやり直しで書けるはず: %v", err)
+	}
+	if calls < 2 {
+		t.Errorf("開いている間は失敗し、やり直しで書けるはず（名前の変更は %d 回）", calls)
 	}
 	if data, _ := os.ReadFile(output); string(data) != "%PDF-new" {
 		t.Errorf("新しい内容になる: %q", data)

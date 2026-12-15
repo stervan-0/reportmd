@@ -48,6 +48,7 @@ concurrency:
 
 env:
   # 配る実行ファイルを作る Go の版。標準ライブラリの修正を取り込むため、新しい版が出たら上げる
+  # （test-windows.yml がこの行を読むので、形を変えるときは合わせる）
   RELEASE_GO_VERSION: "1.27.4"
 
 jobs:
@@ -151,7 +152,11 @@ jobs:
         with:
           go-version: ${{ env.RELEASE_GO_VERSION }}
 
-      # pwsh では、途中の go test の失敗を見逃すことがあるので、bash で動かす（-e で止まる）
+      # pwsh では、途中のコマンドの失敗を見逃すことがあるので、bash で動かす（-e で止まる）
+      - name: go vet
+        shell: bash
+        run: go vet ./...
+
       - name: テスト
         shell: bash
         run: go test ./...

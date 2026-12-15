@@ -209,13 +209,15 @@ func renameRetry(src, dst string) error {
 
 // renameFile・retryableRename は、renameRetry が名前を変える処理と、やり直すエラーかの判定
 // （テストで差し替えて、Windows 以外でもやり直しを確かめる）。
+// 差し替えるテストは、t.Parallel にしない（ほかのテストと同時に動くと、差し替えが混ざる）。
 var (
 	renameFile      = os.Rename
 	retryableRename = func(err error) bool { return isSharingViolation(err) || isAccessDenied(err) }
 )
 
 // renameRetries・renameRetryInterval は、renameRetry がやり直す回数と間隔（合わせて約0.5秒。
-// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。テストで差し替える。
+// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。テストで差し替える
+// （差し替えるテストは、t.Parallel にしない）。
 var (
 	renameRetries       = 5
 	renameRetryInterval = 100 * time.Millisecond
