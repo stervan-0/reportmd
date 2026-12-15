@@ -88,6 +88,8 @@ func TestCopyAtomicOpenOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 想定に反して最初の名前の変更が成功しても、閉じてから一時ディレクトリを消す（2回閉じても害はない）
+	t.Cleanup(func() { f.Close() })
 	// 最初の失敗のときに閉じる（次のやり直しで書ける）。本物の os.Rename で、実際に一度失敗してから
 	// やり直したことも確かめる
 	calls := 0

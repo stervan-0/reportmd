@@ -30,14 +30,20 @@ on:
 permissions:
   contents: read
 
-# 同じブランチ（PR）に続けて push したら、前の実行は止める。main は止めない（どのコミットもテストする）
+# 同じブランチ（PR）に続けて push したら、前の実行は止める。
+# main はコミットごとに別のグループにして、どのコミットもテストする（同じグループでは、待っている実行が
+# 後から来た実行に取り消されるので、cancel-in-progress を false にするだけでは足りない）
 concurrency:
-  group: test-windows-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: test-windows-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # 試す Go の版を決める: go.mod の版（使える最も古い版）と、配る実行ファイルを作る版
-  # （release.yml の RELEASE_GO_VERSION）。版を2か所に書かないように、ファイルから読む
+  # （release.yml の RELEASE_GO_VERSION）。版を2か所に書かないように、ファイルから読む。
+  # go.mod の版は 1.22.2 のような3つ組に限る（go 1.22 のような2つ組だと、setup-go がその系列の
+  # 最新版を入れてしまい、最も古い版を試せない）。
+  # go.mod に toolchain 行を足すと、go コマンドがその版に切り替わり、go.mod の版で試せなくなることがある
+  # （足すときは、GOTOOLCHAIN=local にするなど、ここも見直す）
   versions:
     runs-on: ubuntu-latest
     outputs:
@@ -51,10 +57,10 @@ jobs:
         id: versions
         shell: bash
         run: |
-          gomod=$(sed -n 's/^go \([0-9.]*\)$/\1/p' go.mod)
+          gomod=$(sed -n 's/^go \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' go.mod)
           release=$(sed -n 's/^  RELEASE_GO_VERSION: "\([0-9.]*\)"$/\1/p' .github/workflows/release.yml)
           if [ -z "$gomod" ] || [ -z "$release" ]; then
-            echo "::error::Go の版を読めません（go.mod: '$gomod'、release.yml: '$release'）"
+            echo "::error::Go の版を読めません（go.mod: '$gomod'、release.yml: '$release'。go.mod の go 行は 1.22.2 のような3つ組にしてください）"
             exit 1
           fi
           if [ "$gomod" = "$release" ]; then
