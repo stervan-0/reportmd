@@ -135,8 +135,9 @@ jobs:
       - name: テスト
         run: make test
 
-  # Windows だけで動くテスト（開いている PDF を上書きできないときの判定。internal/build/inuse_windows_test.go）を、
-  # 実際の Windows で動かす。Pandoc・XeLaTeX を使うテストは、ないので飛ばされる
+  # 配る版の Go で、Windows でもテストを動かす（開いている PDF を上書きできないときの判定など、Windows だけで
+  # 動くテストを含む。internal/build/inuse_windows_test.go）。test-windows.yml と同じテスト。
+  # Pandoc・XeLaTeX を使うテストは、ないので飛ばされる
   test-windows:
     needs: tag
     runs-on: windows-latest
@@ -150,8 +151,10 @@ jobs:
         with:
           go-version: ${{ env.RELEASE_GO_VERSION }}
 
+      # pwsh では、途中の go test の失敗を見逃すことがあるので、bash で動かす（-e で止まる）
       - name: テスト
-        run: go test -run 'WritePDFError|CopyAtomic' ./internal/build
+        shell: bash
+        run: go test ./...
 
   binaries:
     needs: tag
