@@ -61,11 +61,11 @@ jobs:
           release=$(sed -n 's/^  RELEASE_GO_VERSION: "\([0-9.]*\)"$/\1/p' .github/workflows/release.yml)
           # 読めなければ、直すファイルがわかるように、ファイルごとに別のメッセージで止まる
           if [ -z "$gomod" ]; then
-            echo "::error file=go.mod::go.mod の go 行を読めません。1.22.2 のような3つ組にしてください（例: go 1.22.2）"
+            echo "::error file=go.mod::go.mod の go 行を読めません。go 1.22.2 のように、3つ組の版だけを書いてください（行末のコメント・空白、CRLF の改行も読めません）"
             exit 1
           fi
           if [ -z "$release" ]; then
-            echo "::error file=.github/workflows/release.yml::release.yml の RELEASE_GO_VERSION を読めません。env に RELEASE_GO_VERSION: \"1.27.4\" の形で書いてください"
+            echo "::error file=.github/workflows/release.yml::release.yml の RELEASE_GO_VERSION を読めません。env に、行頭に空白2つ、値を引用符で囲み、行末にコメントを付けない形（  RELEASE_GO_VERSION: \"1.27.4\"）で書いてください"
             exit 1
           fi
           if [ "$gomod" = "$release" ]; then
