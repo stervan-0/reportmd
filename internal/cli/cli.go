@@ -354,7 +354,9 @@ func (c *CLI) build(args []string, watch bool) int {
 	}
 
 	opened := false
+	outputInUse := false // 直前の生成で、出力先をほかのアプリが開いていて置き換えられなかったか（watch で使う）
 	run := func() int {
+		outputInUse = false
 		if live != nil {
 			source = live.get()
 		}
@@ -374,6 +376,7 @@ func (c *CLI) build(args []string, watch bool) int {
 			defer fmt.Fprintf(c.Stderr, "一時ファイルを残しました: %s\n", result.TempDir)
 		}
 		if errors.Is(err, build.ErrOutputInUse) {
+			outputInUse = true
 			return c.fail(diagnostic(input, 0, "error", outputInUseMessage(output, format, watching)))
 		}
 		if err != nil {
@@ -400,7 +403,7 @@ func (c *CLI) build(args []string, watch bool) int {
 			// -c の設定ファイルが入力ファイルと別の場所にあれば、形式ごとの設定ファイルも監視する
 			configPaths = append(configPaths, opts.config, config.FormatFileName(opts.config, format.SettingName()))
 		}
-		return c.watchLoop(input, output, configPaths, live, run)
+		return c.watchLoop(input, output, configPaths, live, func() bool { run(); return outputInUse })
 	}
 	return run()
 }

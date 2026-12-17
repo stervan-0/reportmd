@@ -709,6 +709,59 @@ func TestWatchOutputInUse(t *testing.T) {
 	}
 }
 
+// --stdin でも、出力先を置き換えられなかったあとは、内容が同じままでも、入力ファイルを保存し直したら生成し直す
+// （VS Code の拡張機能は watch --stdin を使うので、エラーで知らせたとおりに保存し直せば作り直せるように）。
+func TestWatchFromStdinOutputInUse(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	r, w := io.Pipe()
+	var out, errOut syncBuffer
+	stop := make(chan struct{})
+	done := make(chan int)
+	runBuild, calls := outputInUse()
+	c := &CLI{Stdout: &out, Stderr: &errOut, Stdin: r, watchStop: stop, runBuild: runBuild}
+	go func() { done <- c.Run([]string{"watch", input, "--stdin"}) }()
+
+	waitFor := func(cond func() bool) bool {
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if cond() {
+				return true
+			}
+		}
+		return false
+	}
+	// 保存し直す（内容も大きさも同じまま、更新時刻だけを変える）
+	resave := func(at time.Time) {
+		t.Helper()
+		writeFile(t, dir, "report.reportmd", "本文\n")
+		if err := os.Chtimes(input, at, at); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprint(w, "-\n") // 保存したら、拡張機能は置き換えをやめる
+	}
+
+	fmt.Fprint(w, "-\n") // ファイルの内容を使う
+	if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
+		t.Fatalf("監視を始める: %s", errOut.String())
+	}
+	contains(t, "エラー", errOut.String(), "閉じてから入力ファイルをもう一度保存してください")
+
+	resave(time.Now().Add(time.Hour))
+	if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
+		t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())
+	}
+	// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
+	resave(time.Now().Add(2 * time.Hour))
+	time.Sleep(time.Second)
+	close(stop)
+	if code := <-done; code != 0 {
+		t.Errorf("止めたら 0 を返す")
+	}
+	if n := calls.Load(); n != 2 {
+		t.Errorf("生成は2回: %d", n)
+	}
+}
+
 // --- --stdin --------------------------------------------------------------
 
 func TestLiveSourceMessages(t *testing.T) {
