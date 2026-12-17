@@ -630,8 +630,7 @@ func TestBuildOutputInUse(t *testing.T) {
 	contains(t, "エラー", errOut.String(), want)
 }
 
-// TestBuildOutputInUseKeepTemp は、--keep-temp で一時ファイルを残したときは、閉じるように知らせるときも、
-// 残した場所を示すことを確かめる。
+// TestOutputInUseMessage は、上書きできないときのメッセージの形式名とアプリの例が、出力の形式に合うことを確かめる。
 func TestOutputInUseMessage(t *testing.T) {
 	for _, c := range []struct {
 		format   build.Format
@@ -651,6 +650,8 @@ func TestOutputInUseMessage(t *testing.T) {
 	}
 }
 
+// TestBuildOutputInUseKeepTemp は、--keep-temp で一時ファイルを残したときは、閉じるように知らせるときも、
+// 残した場所を示すことを確かめる。
 func TestBuildOutputInUseKeepTemp(t *testing.T) {
 	dir := t.TempDir()
 	input := writeFile(t, dir, "report.reportmd", "本文\n")
