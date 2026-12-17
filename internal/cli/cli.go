@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"reportmd/internal/build"
 	"reportmd/internal/config"
@@ -69,6 +71,8 @@ type CLI struct {
 	watchStop <-chan struct{}
 	// opener は、生成したファイルを開く処理（nil なら既定のアプリで開く）。テストで差し替える。
 	opener func(string) error
+	// runBuild は、生成の処理（nil なら build.Run）。テストで差し替える。
+	runBuild func(build.Options) (*build.Result, error)
 }
 
 // Main は os.Args を受けて終了コードを返す。
@@ -359,11 +363,18 @@ func (c *CLI) build(args []string, watch bool) int {
 			return c.reportError(input, err)
 		}
 		c.reportConfigWarnings(cfg)
-		result, err := build.Run(build.Options{
+		runBuild := c.runBuild
+		if runBuild == nil {
+			runBuild = build.Run
+		}
+		result, err := runBuild(build.Options{
 			Input: input, Output: output, Format: format, Config: cfg, KeepTemp: opts.keepTemp, WorkDir: workDir, Source: source,
 		})
 		if result != nil && result.TempDir != "" {
 			defer fmt.Fprintf(c.Stderr, "一時ファイルを残しました: %s\n", result.TempDir)
+		}
+		if errors.Is(err, build.ErrOutputInUse) {
+			return c.fail(diagnostic(input, 0, "error", outputInUseMessage(output, format, watching)))
 		}
 		if err != nil {
 			return c.reportError(input, err)
@@ -392,6 +403,44 @@ func (c *CLI) build(args []string, watch bool) int {
 		return c.watchLoop(input, output, configPaths, live, run)
 	}
 	return run()
+}
+
+// outputInUseMessage は、出力先をほかのアプリ（PDF ビューアーなど）が開いていて置き換えられない
+// （build.ErrOutputInUse）ときのメッセージ。watch なら、閉じたあとは入力ファイルを保存し直せばよい
+// （出力先は監視していないので、閉じただけでは生成し直さない）。
+// 形式の名前と、それを開くアプリの例は、出力の形式から作る（今 ErrOutputInUse を返すのは PDF だけだが、
+// ほかの形式に広げても、メッセージが合うように）。
+func outputInUseMessage(output string, format build.Format, watching bool) string {
+	retry := "閉じてからもう一度実行してください"
+	if watching {
+		retry = "閉じてから入力ファイルをもう一度保存してください"
+	}
+	name, app := formatNames(format)
+	return fmt.Sprintf("%s を上書きできません。%sをほかのアプリ（%sなど）で開いている場合は、%s", filepath.Base(output), spaceAfter(name), spaceAfter(app), retry)
+}
+
+// spaceAfter は、s が英数字で終わるなら、あとに続く日本語との間に空白を足す（「PDF を」「ビューアーなど」）。
+func spaceAfter(s string) string {
+	if r, _ := utf8.DecodeLastRuneInString(s); r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+		return s + " "
+	}
+	return s
+}
+
+// formatNames は、出力の形式の名前と、それを開くアプリの例を返す（利用者に見せるメッセージ向け）。
+func formatNames(format build.Format) (name, app string) {
+	switch format {
+	case build.LaTeX:
+		return "LaTeX のソース", "エディター"
+	case build.HTML:
+		return "HTML", "ブラウザー"
+	case build.Docx:
+		return "Word の文書", "Word"
+	case build.Pptx:
+		return "PowerPoint の資料", "PowerPoint"
+	default:
+		return "PDF", "PDF ビューアー"
+	}
 }
 
 // readStdin は、標準入力の全体を読む（--stdin）。

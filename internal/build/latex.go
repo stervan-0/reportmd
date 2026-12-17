@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // texName は、作業ディレクトリに置く LaTeX のファイルの名前（拡張子なし）。
@@ -40,9 +41,47 @@ func runLaTeX(dir, input, output, source string, reused bool) (int, error) {
 		return runs, err
 	}
 	if err := copyAtomic(filepath.Join(dir, texName+".pdf"), output); err != nil {
-		return runs, &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err)}
+		return runs, writePDFError(output, err)
 	}
 	return runs, nil
+}
+
+// writePDFError は、PDF を output に書き込めなかったときのエラーを返す。
+// 既にある output への名前の変更が失敗したときは、わかる範囲で理由を示す。
+//   - output がディレクトリなら、そう示す。
+//   - Windows の共有違反、または（読み取り専用でないファイルへの）アクセス拒否なら、ほかのアプリ
+//     （PDF ビューアーなど）が output を開いているためと考えて ErrOutputInUse を返す（Windows では、
+//     開いているファイルを置き換えられない）。閉じるように知らせるメッセージは CLI が作る。
+//   - Windows のアクセス拒否で output が読み取り専用なら、そう示す。
+//
+// 共有違反を読み取り専用より先に見るのは、共有違反ならファイルを開いているのは確かだから
+// （読み取り専用でもあれば、閉じてからもう一度実行したときに、読み取り専用と示す）。
+// アクセス拒否は、書き込みを禁じた ACL や、ほかのユーザーのファイルなどでも起き、それとは
+// 見分けられない。そのときも開いているとするが、メッセージは「開いている場合は」と言い切らない。
+func writePDFError(output string, err error) error {
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) && linkErr.Op == "rename" {
+		if info, statErr := os.Stat(output); statErr == nil {
+			switch {
+			case info.IsDir():
+				return &Error{Message: fmt.Sprintf("%s はディレクトリなので、PDF を書き込めません", filepath.Base(output))}
+			case isSharingViolation(err):
+				return outputInUseError(err)
+			case isAccessDenied(err):
+				if info.Mode().Perm()&0o200 == 0 {
+					return &Error{Message: fmt.Sprintf("%s は読み取り専用なので、上書きできません", filepath.Base(output))}
+				}
+				return outputInUseError(err)
+			}
+		}
+	}
+	return &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err)}
+}
+
+// outputInUseError は、出力先をほかのアプリが開いていて置き換えられないときのエラー。
+// Message は CLI を通さずに使ったとき向けで、CLI は ErrOutputInUse を見てメッセージを作り直す。
+func outputInUseError(err error) error {
+	return &Error{Message: fmt.Sprintf("PDF を書き込めません（%v）", err), Err: ErrOutputInUse}
 }
 
 func latexUntilStable(dir, input, source string) (int, error) {
@@ -150,5 +189,36 @@ func copyAtomic(src, dst string) error {
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), dst)
+	return renameRetry(tmp.Name(), dst)
 }
+
+// renameRetry は、src の名前を dst に変える。Windows で、共有違反・アクセス拒否で失敗したときは、
+// 少し待って数回やり直す（ウイルス対策・検索のインデックス・OneDrive などが、出力先や一時ファイルを
+// 一瞬だけ開いていることがあるため）。それでも失敗すれば、最後のエラーを返す
+// （ほかのアプリが開いたままなら、writePDFError が閉じるように知らせる）。
+// 出力先がディレクトリや読み取り専用のファイルでも、Windows ではアクセス拒否になるので、同じだけ
+// やり直してから返す（仕様。docs/spec.md 4.6。理由を調べるのは writePDFError に任せ、ここでは見分けない）。
+func renameRetry(src, dst string) error {
+	err := renameFile(src, dst)
+	for i := 0; i < renameRetries && err != nil && retryableRename(err); i++ {
+		time.Sleep(renameRetryInterval)
+		err = renameFile(src, dst)
+	}
+	return err
+}
+
+// renameFile・retryableRename は、renameRetry が名前を変える処理と、やり直すエラーかの判定
+// （テストで差し替えて、Windows 以外でもやり直しを確かめる）。
+// 差し替えるテストは、t.Parallel にしない（ほかのテストと同時に動くと、差し替えが混ざる）。
+var (
+	renameFile      = os.Rename
+	retryableRename = func(err error) bool { return isSharingViolation(err) || isAccessDenied(err) }
+)
+
+// renameRetries・renameRetryInterval は、renameRetry がやり直す回数と間隔（合わせて約0.5秒。
+// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。テストで差し替える
+// （差し替えるテストは、t.Parallel にしない）。
+var (
+	renameRetries       = 5
+	renameRetryInterval = 100 * time.Millisecond
+)

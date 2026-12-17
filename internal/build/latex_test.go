@@ -1,11 +1,16 @@
 package build
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"reportmd/internal/config"
 )
@@ -51,6 +56,114 @@ func TestCopyAtomic(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(dst))
 	if len(entries) != 1 {
 		t.Errorf("一時ファイルが残っている: %v", entries)
+	}
+}
+
+func TestWritePDFError(t *testing.T) {
+	dir := t.TempDir()
+	output := filepath.Join(dir, "test.pdf")
+	if err := os.WriteFile(output, []byte("%PDF-old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(dir, ".test.pdf.123.tmp")
+	rename := func(dst string, errno error) error {
+		return &os.LinkError{Op: "rename", Old: tmp, New: dst, Err: errno}
+	}
+
+	// 権限のエラーだけでは、ほかのアプリが開いているとはしない（それを判定するのは Windows だけ。
+	// Windows での判定は inuse_windows_test.go）。出力先がない、権限以外のエラーなども、元のエラーを示す
+	missing := filepath.Join(dir, "none.pdf")
+	for name, c := range map[string]struct {
+		output string
+		err    error
+	}{
+		"EACCES": {output, rename(output, syscall.EACCES)},
+		"EPERM":  {output, rename(output, syscall.EPERM)},
+		"包んだエラー": {output, fmt.Errorf("copy: %w", rename(output, syscall.EACCES))},
+		"出力先がない": {missing, rename(missing, syscall.EACCES)},
+		"権限以外":   {output, rename(output, syscall.EXDEV)},
+		"一時ファイル": {output, &fs.PathError{Op: "open", Path: tmp, Err: syscall.EACCES}},
+	} {
+		got := writePDFError(c.output, c.err)
+		if !strings.HasPrefix(got.Error(), "PDF を書き込めません（") || !strings.Contains(got.Error(), c.err.Error()) || errors.Is(got, ErrOutputInUse) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+
+	// 出力先がディレクトリなら、そう示す（Linux などの os.Rename は EEXIST を返す。Windows のアクセス拒否は
+	// inuse_windows_test.go で確かめる）
+	sub := filepath.Join(dir, "sub.pdf")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := writePDFError(sub, rename(sub, syscall.EEXIST)); got.Error() != "sub.pdf はディレクトリなので、PDF を書き込めません" || errors.Is(got, ErrOutputInUse) {
+		t.Errorf("ディレクトリ: %q", got)
+	}
+}
+
+// TestWritePDFErrorRealRename は、実際の copyAtomic のエラーで writePDFError を確かめる
+// （手で作ったエラーではなく、os.Rename が返す形のエラーでも判定できること）。
+func TestWritePDFErrorRealRename(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.pdf")
+	if err := os.WriteFile(src, []byte("%PDF-new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 出力先がディレクトリ（中にファイルがあっても、空でも）
+	output := filepath.Join(dir, "out.pdf")
+	if err := os.MkdirAll(filepath.Join(output, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := copyAtomic(src, output)
+	if err == nil {
+		t.Fatal("ディレクトリには書き込めないはず")
+	}
+	if got := writePDFError(output, err); got.Error() != "out.pdf はディレクトリなので、PDF を書き込めません" || errors.Is(got, ErrOutputInUse) {
+		t.Errorf("%q（元のエラー: %v）", got, err)
+	}
+	// 一時ファイルを残さない
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Errorf("一時ファイルが残っている: %s", e.Name())
+		}
+	}
+}
+
+func TestRenameRetry(t *testing.T) {
+	errBusy := errors.New("使用中")
+	errOther := errors.New("ほかのエラー")
+	setup := func(failures int, failErr error) *int {
+		t.Helper()
+		calls := 0
+		oldRename, oldRetryable, oldInterval := renameFile, retryableRename, renameRetryInterval
+		t.Cleanup(func() { renameFile, retryableRename, renameRetryInterval = oldRename, oldRetryable, oldInterval })
+		renameRetryInterval = time.Millisecond
+		retryableRename = func(err error) bool { return errors.Is(err, errBusy) }
+		renameFile = func(src, dst string) error {
+			calls++
+			if calls <= failures {
+				return &os.LinkError{Op: "rename", Old: src, New: dst, Err: failErr}
+			}
+			return nil
+		}
+		return &calls
+	}
+
+	// 一時的に使用中なら、やり直して書ける
+	calls := setup(3, errBusy)
+	if err := renameRetry("a", "b"); err != nil || *calls != 4 {
+		t.Errorf("やり直して書ける: %v（%d 回）", err, *calls)
+	}
+	// 使用中のままなら、最初の1回とやり直しの renameRetries 回で諦め、最後のエラーを返す
+	calls = setup(100, errBusy)
+	if err := renameRetry("a", "b"); !errors.Is(err, errBusy) || *calls != 1+renameRetries {
+		t.Errorf("諦める: %v（%d 回）", err, *calls)
+	}
+	// ほかのエラーは、やり直さない
+	calls = setup(100, errOther)
+	if err := renameRetry("a", "b"); !errors.Is(err, errOther) || *calls != 1 {
+		t.Errorf("やり直さない: %v（%d 回）", err, *calls)
 	}
 }
 
