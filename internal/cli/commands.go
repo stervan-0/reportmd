@@ -26,7 +26,7 @@ const watchInterval = 200 * time.Millisecond
 // 生成し直す（保存して、ファイルが受け取った内容と同じになっただけなら、生成し直さない）。
 // run は生成して、出力先をほかのアプリが開いていて置き換えられなかった（build.ErrOutputInUse）かを返す。
 // そのときは、閉じてから入力ファイルを保存し直すように知らせているので、live があっても、内容が同じでも、
-// 入力ファイルを保存し直したら（更新時刻か大きさが変われば）生成し直す。
+// 入力ファイルを保存し直したら（更新時刻か大きさが変わるか、live が「-」を受け取ったら）生成し直す。
 func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSource, run func() (outputInUse bool)) int {
 	ignore := map[string]bool{}
 	if abs, err := filepath.Abs(output); err == nil {
@@ -40,16 +40,24 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 		state = func() string { return snapshot(input, configPaths, ignore) + live.state(input) }
 		live.waitFirst()
 	}
+	// saved は、保存し直したことを知るためのもの。更新時刻の分解能が粗いファイルシステム（FAT の2秒など）で、
+	// 続けて保存しても変わらないことがあるので、live では保存したときに届く「-」の数も使う。
 	saved := func() string {
+		s := "missing"
 		if info, err := os.Stat(input); err == nil {
-			return fmt.Sprintf("%d|%d", info.ModTime().UnixNano(), info.Size())
+			s = fmt.Sprintf("%d|%d", info.ModTime().UnixNano(), info.Size())
 		}
-		return "missing"
+		if live != nil {
+			s += fmt.Sprintf("|%d", live.fileMessages())
+		}
+		return s
 	}
 
-	// 生成の前に調べておき、生成している間の変更も見逃さない
-	last, lastSaved := state(), saved()
+	// 内容は生成の前に調べておき、生成している間の変更も見逃さない。保存し直したかは生成のあとに調べる
+	// （知らせを出す前の保存（自動保存など）で、閉じていないまま生成し直して、同じエラーを繰り返さないように）。
+	last := state()
 	retry := run()
+	lastSaved := saved()
 	fmt.Fprintln(c.Stderr, "変更を監視しています（Ctrl+C で終了）")
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
@@ -61,12 +69,13 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 		}
 		current, currentSaved := state(), saved()
 		changed := current != last || (retry && currentSaved != lastSaved)
-		last, lastSaved = current, currentSaved
+		last = current
 		if !changed {
 			continue
 		}
 		fmt.Fprintf(c.Stderr, "\n[%s] 変更を検出しました。生成し直します\n", time.Now().Format("15:04:05"))
 		retry = run()
+		lastSaved = saved()
 	}
 }
 

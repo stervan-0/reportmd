@@ -712,53 +712,117 @@ func TestWatchOutputInUse(t *testing.T) {
 // --stdin でも、出力先を置き換えられなかったあとは、内容が同じままでも、入力ファイルを保存し直したら生成し直す
 // （VS Code の拡張機能は watch --stdin を使うので、エラーで知らせたとおりに保存し直せば作り直せるように）。
 func TestWatchFromStdinOutputInUse(t *testing.T) {
-	dir := t.TempDir()
-	input := writeFile(t, dir, "report.reportmd", "本文\n")
-	r, w := io.Pipe()
-	var out, errOut syncBuffer
-	stop := make(chan struct{})
-	done := make(chan int)
-	runBuild, calls := outputInUse()
-	c := &CLI{Stdout: &out, Stderr: &errOut, Stdin: r, watchStop: stop, runBuild: runBuild}
-	go func() { done <- c.Run([]string{"watch", input, "--stdin"}) }()
-
-	waitFor := func(cond func() bool) bool {
-		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-			if cond() {
-				return true
-			}
-		}
-		return false
-	}
-	// 保存し直す（内容も大きさも同じまま、更新時刻だけを変える）
-	resave := func(at time.Time) {
+	const text = "本文\n"
+	at := time.Now()
+	// touch は、内容も大きさも同じまま、更新時刻だけを進める（書き込みの途中の空のファイルを読まないように）
+	touch := func(t *testing.T, input string) {
 		t.Helper()
-		writeFile(t, dir, "report.reportmd", "本文\n")
+		at = at.Add(time.Hour)
 		if err := os.Chtimes(input, at, at); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprint(w, "-\n") // 保存したら、拡張機能は置き換えをやめる
 	}
+	tests := []struct {
+		name   string
+		first  string                                        // 最初に送るメッセージ
+		during func(t *testing.T, input string)              // 1回目の生成（失敗する）の途中で行うこと
+		resave func(t *testing.T, input string, w io.Writer) // 知らせを見て、保存し直す
+	}{
+		{
+			name:  "ファイルの内容",
+			first: "-\n",
+			resave: func(t *testing.T, input string, w io.Writer) {
+				touch(t, input)
+				fmt.Fprint(w, "-\n") // 保存したら、拡張機能は「-」を送る
+			},
+		},
+		{
+			// 編集中の内容で失敗して、その内容を保存する（拡張機能でのふつうの流れ）
+			name:  "編集中の内容",
+			first: fmt.Sprintf("%d\n%s", len("編集中の本文\n"), "編集中の本文\n"),
+			resave: func(t *testing.T, input string, w io.Writer) {
+				tmp := filepath.Join(filepath.Dir(input), ".report.tmp") // 監視しない名前に書いてから置き換える
+				if err := os.WriteFile(tmp, []byte("編集中の本文\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(tmp, input); err != nil {
+					t.Fatal(err)
+				}
+				touch(t, input)
+				fmt.Fprint(w, "-\n")
+			},
+		},
+		{
+			// 更新時刻の分解能が粗く、保存し直しても更新時刻が変わらないときも、「-」で分かる
+			name:  "更新時刻が変わらない",
+			first: "-\n",
+			resave: func(t *testing.T, input string, w io.Writer) {
+				fmt.Fprint(w, "-\n")
+			},
+		},
+		{
+			// 知らせを出す前の保存（自動保存など）では、生成し直さない（閉じていないので、同じエラーになる）
+			name:   "生成の途中の保存",
+			first:  "-\n",
+			during: touch,
+			resave: func(t *testing.T, input string, w io.Writer) {
+				touch(t, input)
+				fmt.Fprint(w, "-\n")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := writeFile(t, dir, "report.reportmd", text)
+			r, w := io.Pipe()
+			var out, errOut syncBuffer
+			stop := make(chan struct{})
+			done := make(chan int)
+			inUse, calls := outputInUse()
+			runBuild := func(o build.Options) (*build.Result, error) {
+				if tt.during != nil && calls.Load() == 0 {
+					tt.during(t, input)
+				}
+				return inUse(o)
+			}
+			c := &CLI{Stdout: &out, Stderr: &errOut, Stdin: r, watchStop: stop, runBuild: runBuild}
+			go func() { done <- c.Run([]string{"watch", input, "--stdin"}) }()
 
-	fmt.Fprint(w, "-\n") // ファイルの内容を使う
-	if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
-		t.Fatalf("監視を始める: %s", errOut.String())
-	}
-	contains(t, "エラー", errOut.String(), "閉じてから入力ファイルをもう一度保存してください")
+			waitFor := func(cond func() bool) bool {
+				for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+					if cond() {
+						return true
+					}
+				}
+				return false
+			}
 
-	resave(time.Now().Add(time.Hour))
-	if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
-		t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())
-	}
-	// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
-	resave(time.Now().Add(2 * time.Hour))
-	time.Sleep(time.Second)
-	close(stop)
-	if code := <-done; code != 0 {
-		t.Errorf("止めたら 0 を返す")
-	}
-	if n := calls.Load(); n != 2 {
-		t.Errorf("生成は2回: %d", n)
+			fmt.Fprint(w, tt.first)
+			if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
+				t.Fatalf("監視を始める: %s", errOut.String())
+			}
+			contains(t, "エラー", errOut.String(), "閉じてから入力ファイルをもう一度保存してください")
+			time.Sleep(time.Second)
+			if n := calls.Load(); n != 1 {
+				t.Fatalf("保存し直すまでは生成し直さない（%d 回）", n)
+			}
+
+			tt.resave(t, input, w)
+			if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
+				t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())
+			}
+			// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
+			tt.resave(t, input, w)
+			time.Sleep(time.Second)
+			close(stop)
+			if code := <-done; code != 0 {
+				t.Errorf("止めたら 0 を返す")
+			}
+			if n := calls.Load(); n != 2 {
+				t.Errorf("生成は2回: %d", n)
+			}
+		})
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 type liveSource struct {
 	mu    sync.Mutex
 	text  []byte // nil なら、ファイルの内容を使う
+	files int    // 受け取った「-」の数（保存したとき・保存せずに閉じたときに届く。watchLoop が保存し直したことを知るのに使う）
 	first chan struct{}
 	once  sync.Once
 }
@@ -53,6 +54,9 @@ func (l *liveSource) read(r io.Reader) {
 		}
 		l.mu.Lock()
 		l.text = text
+		if text == nil {
+			l.files++
+		}
 		l.mu.Unlock()
 		l.received()
 	}
@@ -72,6 +76,13 @@ func (l *liveSource) get() []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.text
+}
+
+// fileMessages は、これまでに受け取った「-」の数。
+func (l *liveSource) fileMessages() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.files
 }
 
 // state は、文書の内容（置き換えた内容、なければファイルの内容）のハッシュ。監視で変更を見つけるのに使う。
