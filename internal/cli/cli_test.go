@@ -632,6 +632,25 @@ func TestBuildOutputInUse(t *testing.T) {
 
 // TestBuildOutputInUseKeepTemp は、--keep-temp で一時ファイルを残したときは、閉じるように知らせるときも、
 // 残した場所を示すことを確かめる。
+func TestOutputInUseMessage(t *testing.T) {
+	for _, c := range []struct {
+		format   build.Format
+		watching bool
+		want     string
+	}{
+		{build.PDF, false, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{build.Docx, true, "out.docx を上書きできません。Word の文書をほかのアプリ（Word など）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"},
+		{build.Pptx, false, "out.pptx を上書きできません。PowerPoint の資料をほかのアプリ（PowerPoint など）で開いている場合は、閉じてからもう一度実行してください"},
+		{build.HTML, false, "out.html を上書きできません。HTML をほかのアプリ（ブラウザーなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{build.LaTeX, false, "out.tex を上書きできません。LaTeX のソースをほかのアプリ（エディターなど）で開いている場合は、閉じてからもう一度実行してください"},
+	} {
+		output := filepath.Join("dir", "out."+map[build.Format]string{build.PDF: "pdf", build.Docx: "docx", build.Pptx: "pptx", build.HTML: "html", build.LaTeX: "tex"}[c.format])
+		if got := outputInUseMessage(output, c.format, c.watching); got != c.want {
+			t.Errorf("%s:\n%q\nwant\n%q", c.format, got, c.want)
+		}
+	}
+}
+
 func TestBuildOutputInUseKeepTemp(t *testing.T) {
 	dir := t.TempDir()
 	input := writeFile(t, dir, "report.reportmd", "本文\n")
