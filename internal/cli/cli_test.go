@@ -796,6 +796,19 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			}
 			c := &CLI{Stdout: &out, Stderr: &errOut, Stdin: r, watchStop: stop, runBuild: runBuild}
 			go func() { done <- c.Run([]string{"watch", input, "--stdin"}) }()
+			// finish は、監視を止めて、終わるのを待つ。途中で失敗しても、監視（と during）を次のサブテストまで
+			// 残さないように、後始末でも呼ぶ（標準入力も閉じて、最初のメッセージを待っていても終わるようにする）。
+			var finishOnce sync.Once
+			var code int
+			finish := func() int {
+				finishOnce.Do(func() {
+					close(stop)
+					w.Close()
+					code = <-done
+				})
+				return code
+			}
+			t.Cleanup(func() { finish() })
 
 			waitFor := func(cond func() bool) bool {
 				for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -828,8 +841,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
 			tt.resave(t, input, w)
 			time.Sleep(time.Second)
-			close(stop)
-			if code := <-done; code != 0 {
+			if code := finish(); code != 0 {
 				t.Errorf("止めたら 0 を返す")
 			}
 			if n := calls.Load(); n != 2 {
