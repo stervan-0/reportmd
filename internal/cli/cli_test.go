@@ -715,25 +715,36 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 	const text = "本文\n"
 	at := time.Now()
 	// touch は、内容も大きさも同じまま、更新時刻だけを進める（書き込みの途中の空のファイルを読まないように）
-	touch := func(t *testing.T, input string) {
-		t.Helper()
+	touch := func(input string) error {
 		at = at.Add(time.Hour)
-		if err := os.Chtimes(input, at, at); err != nil {
+		return os.Chtimes(input, at, at)
+	}
+	resave := func(t *testing.T, input string, w io.Writer) {
+		t.Helper()
+		if err := touch(input); err != nil {
 			t.Fatal(err)
 		}
+		fmt.Fprint(w, "-\n") // 保存したら、拡張機能は「-」を送る
 	}
 	tests := []struct {
 		name   string
 		first  string                                        // 最初に送るメッセージ
-		during func(t *testing.T, input string)              // 1回目の生成（失敗する）の途中で行うこと
+		during func(input string) error                      // 1回目の生成（失敗する）の途中で行うこと（生成の goroutine で動く）
 		resave func(t *testing.T, input string, w io.Writer) // 知らせを見て、保存し直す
 	}{
 		{
-			name:  "ファイルの内容",
+			name:   "ファイルの内容",
+			first:  "-\n",
+			resave: resave,
+		},
+		{
+			// 「-」を送らないエディタで保存したときも、更新時刻で分かる
+			name:  "「-」が届かない",
 			first: "-\n",
 			resave: func(t *testing.T, input string, w io.Writer) {
-				touch(t, input)
-				fmt.Fprint(w, "-\n") // 保存したら、拡張機能は「-」を送る
+				if err := touch(input); err != nil {
+					t.Fatal(err)
+				}
 			},
 		},
 		{
@@ -748,8 +759,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 				if err := os.Rename(tmp, input); err != nil {
 					t.Fatal(err)
 				}
-				touch(t, input)
-				fmt.Fprint(w, "-\n")
+				resave(t, input, w)
 			},
 		},
 		{
@@ -765,10 +775,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			name:   "生成の途中の保存",
 			first:  "-\n",
 			during: touch,
-			resave: func(t *testing.T, input string, w io.Writer) {
-				touch(t, input)
-				fmt.Fprint(w, "-\n")
-			},
+			resave: resave,
 		},
 	}
 	for _, tt := range tests {
@@ -780,9 +787,10 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			stop := make(chan struct{})
 			done := make(chan int)
 			inUse, calls := outputInUse()
+			duringErr := make(chan error, 1) // during の結果は、テストの goroutine で確かめる
 			runBuild := func(o build.Options) (*build.Result, error) {
 				if tt.during != nil && calls.Load() == 0 {
-					tt.during(t, input)
+					duringErr <- tt.during(input)
 				}
 				return inUse(o)
 			}
@@ -803,6 +811,11 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 				t.Fatalf("監視を始める: %s", errOut.String())
 			}
 			contains(t, "エラー", errOut.String(), "閉じてから入力ファイルをもう一度保存してください")
+			if tt.during != nil {
+				if err := <-duringErr; err != nil {
+					t.Fatal(err)
+				}
+			}
 			time.Sleep(time.Second)
 			if n := calls.Load(); n != 1 {
 				t.Fatalf("保存し直すまでは生成し直さない（%d 回）", n)
