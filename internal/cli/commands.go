@@ -55,7 +55,8 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 
 	// 内容（--stdin がなければ、入力ファイルの更新時刻と大きさも）は生成の前に調べておき、生成している間の変更も
 	// 見逃さない。保存し直したか（saved）は生成のあとに調べる。--stdin で内容が同じなら、知らせを出す前の保存
-	// （生成の途中の自動保存など）では、閉じていないまま生成し直して、同じエラーを繰り返すことはない。
+	// （生成の途中の自動保存など）では生成し直さない（PDF を開いているアプリを閉じていないので、
+	// 同じエラーを繰り返すだけになる）。
 	last := state()
 	retry := run()
 	lastSaved := saved()

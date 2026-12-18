@@ -771,7 +771,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			},
 		},
 		{
-			// 知らせを出す前の保存（自動保存など）では、生成し直さない（閉じていないので、同じエラーになる）
+			// 知らせを出す前の保存（自動保存など）では、生成し直さない（PDF を開いているアプリを閉じていないので、同じエラーになる）
 			name:   "生成の途中の保存",
 			first:  "-\n",
 			during: touch,
@@ -841,7 +841,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
 			tt.resave(t, input, w)
 			time.Sleep(time.Second)
-			if code := finish(); code != 0 {
+			if finish() != 0 {
 				t.Errorf("止めたら 0 を返す")
 			}
 			if n := calls.Load(); n != 2 {
