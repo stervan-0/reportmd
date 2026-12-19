@@ -1,4 +1,9 @@
 % reportmd が生成した LaTeX のプリアンブル（設定ファイルの内容を反映）
+% PDF からコピーした文字を、書いた文字のままにする。既定の等幅フォント（Noto Sans Mono CJK JP）は、
+% 「-」と U+2011（改行しないハイフン）、「|」と U+FFE8 などに同じ字形を使うため、PDF の文字の対応表では
+% 後者になり、コードをコピーしても実行できない。字形ごとに元の文字（ActualText）を PDF に書いておく
+% （ActualText を読む表示ソフト（Acrobat・poppler など）で効く。pdf.js は読まない）
+\XeTeXgenerateactualtext=1
 \usepackage[{{.PaperOption}},top={{.MarginTop}},bottom={{.MarginBottom}},left={{.MarginLeft}},right={{.MarginRight}}]{geometry}
 \usepackage{xeCJK}
 % 本文の太字（**…**）。太字の書体がない本文フォント（IPAex明朝など）でも太く見えるよう、疑似太字を使う
