@@ -179,6 +179,52 @@ test('拡張機能', { skip }, async (t) => {
     await waitFor(() => child.exitCode !== null || child.signalCode !== null, '監視のプロセスの終了', 10000);
   });
 
+  await t.test('監視中、保存して保存済みに変わっただけでは、「-」を送り直さない', async () => {
+    const file = write('resend.reportmd', '本文\n');
+    const doc = await open(file);
+    // 監視のプロセスの代わりに、送ったメッセージを記録する（PDF を生成できない環境でも確かめられるように）
+    const sent = [];
+    const { watches } = extension._test;
+    watches.set(file, { process: { stdin: { writable: true, write: (m) => sent.push(String(m)) } }, live: true, timer: null, sentFile: false });
+    mock.settings.liveUpdateDelay = 10;
+    const settle = () => new Promise((r) => setTimeout(r, 100));
+    try {
+      // 入力すると内容を送り、保存すると「-」を送る
+      doc.text = '書き足した本文\n';
+      doc.isDirty = true;
+      await mock.events.change.fire({ document: doc });
+      await settle();
+      assert.deepStrictEqual(sent, [`${Buffer.byteLength(doc.text)}\n${doc.text}`]);
+      await doc.save();
+      await mock.events.save.fire(doc);
+      // VS Code は、保存して保存済みに変わったことも、文書の変更として知らせる。このときは送り直さない
+      await mock.events.change.fire({ document: doc });
+      await settle();
+      assert.deepStrictEqual(sent.slice(1), ['-\n'], '保存のたびに「-」は1つ');
+
+      // 変更のない文書を保存し直したときも、「-」を送る（watch が保存し直したことを知るため）
+      await mock.events.save.fire(doc);
+      await settle();
+      assert.deepStrictEqual(sent.slice(1), ['-\n', '-\n']);
+
+      // 入力して内容を送ったあと、取り消して保存済みの状態に戻ったら、「-」を送る
+      doc.text = '入力した本文\n';
+      doc.isDirty = true;
+      await mock.events.change.fire({ document: doc });
+      await settle();
+      doc.text = null;
+      doc.isDirty = false;
+      await mock.events.change.fire({ document: doc });
+      await settle();
+      assert.strictEqual(sent.at(-1), '-\n', '取り消したら「-」を送る');
+      assert.strictEqual(sent.length, 5);
+    } finally {
+      delete mock.settings.liveUpdateDelay;
+      clearTimeout(watches.get(file).timer);
+      watches.delete(file);
+    }
+  });
+
   await t.test('プレビュー：横に表示し、監視して、生成し直すたびに表示し直す', { skip: pdfAvailable() ? false : 'PDF を生成できない環境のため飛ばす' }, async () => {
     const file = write('preview.reportmd', '#1 はじめに\n\n本文\n');
     const pdf = path.join(dir, 'preview.pdf');

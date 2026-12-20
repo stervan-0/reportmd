@@ -40,8 +40,10 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 		state = func() string { return snapshot(input, configPaths, ignore) + live.state(input) }
 		live.waitFirst()
 	}
-	// saved は、保存し直したことを知るためのもの。更新時刻の分解能が粗いファイルシステム（FAT の2秒など）で、
-	// 続けて保存しても変わらないことがあるので、live では保存したときに届く「-」の数も使う。
+	// saved は、このエラーのあとに保存し直したことを知るためのもの（retry のときだけ調べる）。更新時刻の分解能が
+	// 粗いファイルシステム（FAT の2秒など）で、続けて保存しても変わらないことがあるので、live では保存したときに届く
+	// 「-」の数も使う。live がなければ、入力ファイルの更新時刻と大きさは state（snapshot）でも見ているので、
+	// saved が効くのは、snapshot が入力ファイルを数えない場合（名前が「.」で始まる、watchMaxFiles を超えたなど）だけ。
 	saved := func() string {
 		s := "missing"
 		if info, err := os.Stat(input); err == nil {
@@ -59,7 +61,10 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 	// 同じエラーを繰り返すだけになる）。
 	last := state()
 	retry := run()
-	lastSaved := saved()
+	lastSaved := ""
+	if retry {
+		lastSaved = saved()
+	}
 	fmt.Fprintln(c.Stderr, "変更を監視しています（Ctrl+C で終了）")
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
@@ -69,15 +74,17 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 			return 0
 		case <-ticker.C:
 		}
-		current, currentSaved := state(), saved()
-		changed := current != last || (retry && currentSaved != lastSaved)
+		current := state()
+		changed := current != last || (retry && saved() != lastSaved)
 		last = current
 		if !changed {
 			continue
 		}
 		fmt.Fprintf(c.Stderr, "\n[%s] 変更を検出しました。生成し直します\n", time.Now().Format("15:04:05"))
 		retry = run()
-		lastSaved = saved()
+		if retry {
+			lastSaved = saved()
+		}
 	}
 }
 

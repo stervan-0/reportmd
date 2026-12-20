@@ -830,7 +830,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			time.Sleep(time.Second)
+			time.Sleep(500 * time.Millisecond) // 監視の間隔（0.2秒）の2回分より長く待つ
 			if n := calls.Load(); n != 1 {
 				t.Fatalf("保存し直すまでは生成し直さない（%d 回）", n)
 			}
@@ -841,7 +841,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			}
 			// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
 			tt.resave(t, input, w)
-			time.Sleep(time.Second)
+			time.Sleep(500 * time.Millisecond) // 監視の間隔（0.2秒）の2回分より長く待つ
 			if finish() != 0 {
 				t.Errorf("止めたら 0 を返す")
 			}

@@ -142,6 +142,9 @@ function onChange(doc) {
   const watch = watches.get(doc.uri.fsPath);
   if (!watch || !watch.live) return;
   clearTimeout(watch.timer);
+  // 保存済みで、最後に送ったのも「-」なら、送り直さない。保存して保存済みに変わっただけでも、この知らせが届くので
+  // （onSave が「-」を送ったあとに、もう1つ送ると、watch は保存し直したと数えてしまう。仕様 4.7）
+  if (!doc.isDirty && watch.sentFile) return;
   watch.timer = setTimeout(() => sendContent(doc.uri.fsPath, doc), liveDelay());
 }
 
@@ -157,7 +160,10 @@ function sendContent(file, doc) {
     const text = Buffer.from(doc.getText(), 'utf8');
     message = Buffer.concat([Buffer.from(`${text.length}\n`), text]);
   }
-  if (watch.process.stdin.writable) watch.process.stdin.write(message);
+  if (watch.process.stdin.writable) {
+    watch.process.stdin.write(message);
+    watch.sentFile = message === '-\n'; // 最後に送ったのが「-」か（onChange で送り直さないため）
+  }
 }
 
 // liveDelay は、入力が止まってから監視に内容を送るまでの時間（ミリ秒）。
@@ -552,7 +558,7 @@ async function startWatch(doc, { fromPreview = false, live = config().get('liveU
     return;
   }
   const { child, wsl, docker } = spawned;
-  const watch = { process: child, buffer: '', opened: fromPreview, openHere, wsl, docker, live, fromPreview, timer: null };
+  const watch = { process: child, buffer: '', opened: fromPreview, openHere, wsl, docker, live, fromPreview, timer: null, sentFile: false };
   watches.set(file, watch);
   child.stdin.on('error', () => {}); // 終了したあとに書き込んでも、エラーにしない
   // 最初の生成は、送った内容（保存されていれば、ファイルの内容）で行う
