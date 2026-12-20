@@ -43,7 +43,7 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 	// saved は、このエラーのあとに保存し直したことを知るためのもの（retry のときだけ調べる）。更新時刻の分解能が
 	// 粗いファイルシステム（FAT の2秒など）で、続けて保存しても変わらないことがあるので、live では保存したときに届く
 	// 「-」の数も使う。live がなければ、入力ファイルの更新時刻と大きさは state（snapshot）でも見ているので、
-	// saved が効くのは、snapshot が入力ファイルを数えない場合（名前が「.」で始まる、watchMaxFiles を超えたなど）だけ。
+	// saved が効くのは、snapshot が入力ファイルを数えない場合（名前が「.」で始まる、または watchMaxFiles を超えた）だけ。
 	saved := func() string {
 		s := "missing"
 		if info, err := os.Stat(input); err == nil {
