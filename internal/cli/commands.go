@@ -45,7 +45,7 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 	// 「-」の数も使う。live がなければ、入力ファイルの更新時刻と大きさは state（snapshot）でも見ているので、
 	// saved が効くのは、snapshot が入力ファイルの変化を見ない場合だけで、たとえば次のとき。
 	//   - 入力ファイルの名前が「.」で始まる。
-	//   - 入力ファイルのディレクトリのファイルが watchMaxFiles を超えて、入力ファイルが数から外れた。
+	//   - 入力ファイルのディレクトリ（その下を含む）のファイルが watchMaxFiles を超えて、入力ファイルが数から外れた。
 	//   - 入力ファイルか、それを置いたディレクトリ（filepath.Dir(input)）がシンボリックリンク。snapshot はリンクの先を見ない。
 	saved := func() string {
 		s := "missing"
