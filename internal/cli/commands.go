@@ -44,8 +44,8 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 	// 粗いファイルシステム（FAT の2秒など）で、続けて保存しても変わらないことがあるので、live では保存したときに届く
 	// 「-」の数も使う。live がなければ、入力ファイルの更新時刻と大きさは state（snapshot）でも見ているので、
 	// saved が効くのは、snapshot が入力ファイルの変化を見ない場合（名前が「.」で始まる、watchMaxFiles を超えた、
-	// 入力ファイルやそれを置いたディレクトリ（filepath.Dir(input)）がシンボリックリンクで、snapshot がリンクの先を
-	// 見ない、など）。
+	// 入力ファイルやそれを置いたディレクトリ（filepath.Dir(input)）がシンボリックリンク（snapshot はリンクの先を
+	// 見ない）、など）。
 	saved := func() string {
 		s := "missing"
 		if info, err := os.Stat(input); err == nil {
