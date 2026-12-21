@@ -626,7 +626,7 @@ func TestBuildOutputInUse(t *testing.T) {
 	if code := c.Run([]string{"build", input}); code != 1 {
 		t.Fatalf("1 を返す: %s", errOut.String())
 	}
-	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"
+	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてからもう一度実行してください"
 	contains(t, "エラー", errOut.String(), want)
 }
 
@@ -637,11 +637,11 @@ func TestOutputInUseMessage(t *testing.T) {
 		watching bool
 		want     string
 	}{
-		{build.PDF, false, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{build.PDF, false, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてからもう一度実行してください"},
 		{build.Docx, true, "out.docx を上書きできません。Word の文書をほかのアプリ（Word など）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"},
 		{build.Pptx, false, "out.pptx を上書きできません。PowerPoint の資料をほかのアプリ（PowerPoint など）で開いている場合は、閉じてからもう一度実行してください"},
-		{build.HTML, false, "out.html を上書きできません。HTML をほかのアプリ（ブラウザーなど）で開いている場合は、閉じてからもう一度実行してください"},
-		{build.LaTeX, false, "out.tex を上書きできません。LaTeX のソースをほかのアプリ（エディターなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{build.HTML, false, "out.html を上書きできません。HTML をほかのアプリ（ブラウザなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{build.LaTeX, false, "out.tex を上書きできません。LaTeX のソースをほかのアプリ（エディタなど）で開いている場合は、閉じてからもう一度実行してください"},
 	} {
 		output := filepath.Join("dir", "out."+map[build.Format]string{build.PDF: "pdf", build.Docx: "docx", build.Pptx: "pptx", build.HTML: "html", build.LaTeX: "tex"}[c.format])
 		if got := outputInUseMessage(output, c.format, c.watching); got != c.want {
@@ -692,7 +692,7 @@ func TestWatchOutputInUse(t *testing.T) {
 	if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
 		t.Fatalf("監視を始める: %s", errOut.String())
 	}
-	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアーなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"
+	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"
 	contains(t, "エラー", errOut.String(), want)
 
 	// 保存し直したら、生成し直す（大きさが変わるので、すぐに保存しても変更を検出できる）

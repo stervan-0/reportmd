@@ -47,7 +47,7 @@ func TestWritePDFErrorWindows(t *testing.T) {
 
 // TestCopyAtomicOpenOutput は、出力先を実際に開いたまま copyAtomic を呼び、Windows が返すエラーで
 // 閉じるように知らせること、閉じればやり直しで書けることを確かめる。
-// Go の os.Open は FILE_SHARE_DELETE を付けずに開くので、PDF ビューアーが開いているのと同じく、
+// Go の os.Open は FILE_SHARE_DELETE を付けずに開くので、PDF ビューアが開いているのと同じく、
 // 名前の変更で置き換えられない。
 func TestCopyAtomicOpenOutput(t *testing.T) {
 	dir := t.TempDir()

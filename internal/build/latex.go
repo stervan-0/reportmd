@@ -50,7 +50,7 @@ func runLaTeX(dir, input, output, source string, reused bool) (int, error) {
 // 既にある output への名前の変更が失敗したときは、わかる範囲で理由を示す。
 //   - output がディレクトリなら、そう示す。
 //   - Windows の共有違反、または（読み取り専用でないファイルへの）アクセス拒否なら、ほかのアプリ
-//     （PDF ビューアーなど）が output を開いているためと考えて ErrOutputInUse を返す（Windows では、
+//     （PDF ビューアなど）が output を開いているためと考えて ErrOutputInUse を返す（Windows では、
 //     開いているファイルを置き換えられない）。閉じるように知らせるメッセージは CLI が作る。
 //   - Windows のアクセス拒否で output が読み取り専用なら、そう示す。
 //
@@ -181,7 +181,7 @@ func copyAtomic(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // 名前を変えたあとは、何もしない
+	defer removeTemp(tmp.Name()) // 名前を変えたあとは、何もしない
 	if _, err := io.Copy(tmp, in); err != nil {
 		tmp.Close()
 		return err
@@ -210,16 +210,28 @@ func renameRetry(src, dst string) error {
 	return err
 }
 
-// renameFile・retryableRename は、renameRetry が名前を変える処理と、やり直すエラーかの判定
-// （テストで差し替えて、Windows 以外でもやり直しを確かめる）。
+// removeTemp は、copyAtomic の一時ファイルを消す（名前を変えたあとは、もうないので何もしない）。
+// Windows で、ウイルス対策などが一時ファイルを開いたままだと消せないので、renameRetry と同じだけ
+// やり直す。それでも消せなければ残る（「.」で始まる名前だが、Windows では隠しファイルにならない）。
+func removeTemp(name string) {
+	err := removeFile(name)
+	for i := 0; i < renameRetries && err != nil && retryableRename(err); i++ {
+		time.Sleep(renameRetryInterval)
+		err = removeFile(name)
+	}
+}
+
+// renameFile・removeFile・retryableRename は、renameRetry・removeTemp が名前を変える・消す処理と、
+// やり直すエラーかの判定（テストで差し替えて、Windows 以外でもやり直しを確かめる）。
 // 差し替えるテストは、t.Parallel にしない（ほかのテストと同時に動くと、差し替えが混ざる）。
 var (
 	renameFile      = os.Rename
+	removeFile      = os.Remove
 	retryableRename = func(err error) bool { return isSharingViolation(err) || isAccessDenied(err) }
 )
 
-// renameRetries・renameRetryInterval は、renameRetry がやり直す回数と間隔（合わせて約0.5秒。
-// 開いているビューアーを閉じるように知らせるまでを、長く待たせない）。テストで差し替える
+// renameRetries・renameRetryInterval は、renameRetry・removeTemp がやり直す回数と間隔（合わせて約0.5秒。
+// 開いているビューアを閉じるように知らせるまでを、長く待たせない）。テストで差し替える
 // （差し替えるテストは、t.Parallel にしない）。
 var (
 	renameRetries       = 5

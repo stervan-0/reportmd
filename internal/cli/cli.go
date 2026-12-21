@@ -408,7 +408,7 @@ func (c *CLI) build(args []string, watch bool) int {
 	return run()
 }
 
-// outputInUseMessage は、出力先をほかのアプリ（PDF ビューアーなど）が開いていて置き換えられない
+// outputInUseMessage は、出力先をほかのアプリ（PDF ビューアなど）が開いていて置き換えられない
 // （build.ErrOutputInUse）ときのメッセージ。watch なら、閉じたあとは入力ファイルを保存し直せばよい
 // （出力先は監視していないので、閉じただけでは生成し直さない）。
 // 形式の名前と、それを開くアプリの例は、出力の形式から作る（今 ErrOutputInUse を返すのは PDF だけだが、
@@ -422,7 +422,7 @@ func outputInUseMessage(output string, format build.Format, watching bool) strin
 	return fmt.Sprintf("%s を上書きできません。%sをほかのアプリ（%sなど）で開いている場合は、%s", filepath.Base(output), spaceAfter(name), spaceAfter(app), retry)
 }
 
-// spaceAfter は、s が英数字で終わるなら、あとに続く日本語との間に空白を足す（「PDF を」「ビューアーなど」）。
+// spaceAfter は、s が英数字で終わるなら、あとに続く日本語との間に空白を足す（「PDF を」「ビューアなど」）。
 func spaceAfter(s string) string {
 	if r, _ := utf8.DecodeLastRuneInString(s); r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
 		return s + " "
@@ -431,18 +431,19 @@ func spaceAfter(s string) string {
 }
 
 // formatNames は、出力の形式の名前と、それを開くアプリの例を返す（利用者に見せるメッセージ向け）。
+// 今使うのは PDF だけ（docs/spec.md 4.6）。ほかの形式は、ErrOutputInUse を返すように広げたとき向けに残す。
 func formatNames(format build.Format) (name, app string) {
 	switch format {
 	case build.LaTeX:
-		return "LaTeX のソース", "エディター"
+		return "LaTeX のソース", "エディタ"
 	case build.HTML:
-		return "HTML", "ブラウザー"
+		return "HTML", "ブラウザ"
 	case build.Docx:
 		return "Word の文書", "Word"
 	case build.Pptx:
 		return "PowerPoint の資料", "PowerPoint"
 	default:
-		return "PDF", "PDF ビューアー"
+		return "PDF", "PDF ビューア"
 	}
 }
 

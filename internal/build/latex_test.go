@@ -167,6 +167,43 @@ func TestRenameRetry(t *testing.T) {
 	}
 }
 
+func TestRemoveTemp(t *testing.T) {
+	errBusy := errors.New("使用中")
+	errOther := errors.New("ほかのエラー")
+	setup := func(failures int, failErr error) *int {
+		t.Helper()
+		calls := 0
+		oldRemove, oldRetryable, oldInterval := removeFile, retryableRename, renameRetryInterval
+		t.Cleanup(func() { removeFile, retryableRename, renameRetryInterval = oldRemove, oldRetryable, oldInterval })
+		renameRetryInterval = time.Millisecond
+		retryableRename = func(err error) bool { return errors.Is(err, errBusy) }
+		removeFile = func(name string) error {
+			calls++
+			if calls <= failures {
+				return &os.PathError{Op: "remove", Path: name, Err: failErr}
+			}
+			return nil
+		}
+		return &calls
+	}
+
+	// 一時的に開かれているなら、やり直して消せる
+	calls := setup(3, errBusy)
+	if removeTemp("a"); *calls != 4 {
+		t.Errorf("やり直して消せる: %d 回", *calls)
+	}
+	// 開かれたままなら、最初の1回とやり直しの renameRetries 回で諦める
+	calls = setup(100, errBusy)
+	if removeTemp("a"); *calls != 1+renameRetries {
+		t.Errorf("諦める: %d 回", *calls)
+	}
+	// ほかのエラー（名前を変えたあとで、もうないときなど）は、やり直さない
+	calls = setup(100, errOther)
+	if removeTemp("a"); *calls != 1 {
+		t.Errorf("やり直さない: %d 回", *calls)
+	}
+}
+
 func latexReady(t *testing.T) {
 	t.Helper()
 	for _, tool := range []string{"pandoc", "xelatex", "fc-list"} {
