@@ -6,6 +6,9 @@
 \setCJKmainfont{ {{- .FontMain -}} }[AutoFakeBold=2.5]
 \setmonofont{ {{- .FontMono -}} }
 \setCJKmonofont{ {{- .FontMono -}} }
+% PDF からコピーした文字を、書いたとおりにする。等幅フォントが「-」と「‑」、「|」と「￨」のように
+% 別の文字に同じ字形を使っていても、字形ごとに元の文字（ActualText）を PDF に書いておく
+\XeTeXgenerateactualtext=1
 % コード（等幅）の中では、欧文と和文のあいだにアキを入れない（mcp__名前__ツール のような名前を、書いたとおりに出す）
 \NewCommandCopy{\reportmdttfamily}{\ttfamily}
 \DeclareRobustCommand{\ttfamily}{\reportmdttfamily\xeCJKsetup{CJKecglue={}}}

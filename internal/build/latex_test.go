@@ -136,3 +136,35 @@ func TestLaTeXErrorFromLog(t *testing.T) {
 		t.Error("失敗したのに PDF を書いた")
 	}
 }
+
+// PDF から取り出したコードが、書いたとおりの文字になる（issue #25）。
+// 既定の等幅フォントでは、「-」が「‑」（U+2011）、「|」が「￨」（U+FFE8）として取り出されていた。
+func TestPDFCodeTextAsWritten(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	dir := t.TempDir()
+	input := filepath.Join(dir, "report.reportmd")
+	output := filepath.Join(dir, "report.pdf")
+	text := "本文の `docker run --rm x | shasum` です。\n\n```\ndocker run --rm image | shasum -a 256\n```\n"
+	os.WriteFile(input, []byte(text), 0o644)
+	if _, err := Run(Options{Input: input, Output: output, Config: config.Default()}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("pdftotext", "-enc", "UTF-8", output, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{"docker run --rm x | shasum", "docker run --rm image | shasum -a 256"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q が取り出せない:\n%s", want, got)
+		}
+	}
+	for _, bad := range []string{"\u2011", "\uFFE8"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%U が含まれる:\n%s", []rune(bad)[0], got)
+		}
+	}
+}
