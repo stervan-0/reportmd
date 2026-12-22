@@ -248,11 +248,12 @@
 \fi
 \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,listparameters={\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}}}
 % 表のセルの脚注の中のコードブロック（filter.lua）。reportmdsavecode の中のコードブロックは、出力せずに名前（番号）を付けて
-% 保存し（fancyvrb の SaveVerbatim）、\reportmdusecode{番号} で、保存したコードを組む
+% 保存し（fancyvrb の SaveVerbatim）、\reportmdusecode{番号} で、保存したコードを組む。行番号などの指定（\FV@KeyValues）は、
+% SaveVerbatim では残らないので、一緒に保存する
 \makeatletter
-\newenvironment{reportmdsavecode}[1]{\def\FVB@Verbatim{\FVB@SaveVerbatim{reportmd#1}}\let\FVE@Verbatim\FVE@SaveVerbatim}{}
+\newenvironment{reportmdsavecode}[1]{\def\FVB@Verbatim{\global\expandafter\let\csname reportmd@codeoptions#1\endcsname\FV@KeyValues\FVB@SaveVerbatim{reportmd#1}}\let\FVE@Verbatim\FVE@SaveVerbatim}{}
+\newcommand{\reportmdusecode}[1]{\expandafter\let\expandafter\FV@KeyValues\csname reportmd@codeoptions#1\endcsname\FVC@UseVerbatim{reportmd#1}}
 \makeatother
-\newcommand{\reportmdusecode}[1]{\UseVerbatim[breaklines,breakanywhere,listparameters={\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}}]{reportmd#1}}
 \definecolor{reportmdcodebg}{HTML}{F5F5F5}
 \definecolor{reportmdcodeborder}{HTML}{BFBFBF}
 \makeatletter

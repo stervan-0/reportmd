@@ -2080,8 +2080,16 @@ local function save_note_codes(doc)
     return doc
   end
   local save = { CodeBlock = function(code)
+    -- リンクの行き先（id）は、保存する文書の先頭ではなく、呼び出す位置に置く
+    local mark = ''
+    if code.identifier ~= '' then
+      mark = pandoc.write(pandoc.Pandoc({ pandoc.Plain({ pandoc.Span({}, { id = code.identifier }) }) }), 'latex')
+      mark = mark:gsub('%s+$', '')
+      code.identifier = ''
+    end
     saved_codes:insert(code)
-    return pandoc.RawBlock('latex', '\\begin{reportmdcode}\\reportmdusecode{' .. #saved_codes .. '}\\end{reportmdcode}')
+    return pandoc.RawBlock('latex', '\\begin{reportmdcode}' .. mark
+      .. '\\reportmdusecode{' .. #saved_codes .. '}\\end{reportmdcode}')
   end }
   local in_notes = { Note = function(note)
     return note:walk(save)

@@ -1440,3 +1440,39 @@ func TestLongTableHeadAnchorOnFirstPage(t *testing.T) {
 		})
 	}
 }
+
+// 表のセルの脚注の中のコードブロックでも、行番号（numberLines・startFrom）が出て、id の行き先がコードの位置になること
+func TestTableCellFootnoteCodeAttributes(t *testing.T) {
+	latexReady(t)
+	for _, tool := range []string{"pdftotext", "pdfinfo"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " がありません")
+		}
+	}
+	for name, lang := range map[string]string{"言語名あり": ".python ", "言語名なし": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			text := "[リンク](#cid)\n\n" + strings.Repeat("段落。\n\n", 80) + "| 列[^c] | B |\n|---|---|\n| 1[^d] | 2 |\n\n" +
+				"[^c]: 見出し。\n\n    ```{#cid " + lang + ".numberLines startFrom=\"57\"}\n    a = 1\n    b = 2\n    ```\n\n" +
+				"[^d]: セル。\n\n    ```\n    c = 3\n    ```\n"
+			pdf := buildPDF(t, text, config.Default())
+			out, err := exec.Command("pdftotext", "-layout", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{`(?m)^\s*57\s+a = 1`, `(?m)^\s*58\s+b = 2`, `(?m)^\s*c = 3`} {
+				if !regexp.MustCompile(want).Match(out) {
+					t.Errorf("%s が合わない:\n%s", want, out)
+				}
+			}
+			page := 1 + strings.Count(string(out[:max(strings.Index(string(out), "a = 1"), 0)]), "\f")
+			dests, err := exec.Command("pdfinfo", "-dests", pdf).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page < 2 || !regexp.MustCompile(fmt.Sprintf(`(?m)^\s*%d \[.*"cid"$`, page)).Match(dests) {
+				t.Errorf("cid の行き先が、コードのある %d ページ目にない:\n%s", page, dests)
+			}
+		})
+	}
+}
