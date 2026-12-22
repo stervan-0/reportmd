@@ -1250,3 +1250,193 @@ func TestLongTableAfterRunInHeading(t *testing.T) {
 		})
 	}
 }
+
+// buildPDF は、文書を PDF にして、そのパスを返す（ビルドに失敗したら、テストを終える）
+func buildPDF(t *testing.T, text string, cfg *config.Config) string {
+	t.Helper()
+	dir := t.TempDir()
+	input := filepath.Join(dir, "test.reportmd")
+	output := filepath.Join(dir, "test.pdf")
+	if err := os.WriteFile(input, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+// ruleRight は、PDF の1ページ目の横の罫線の右端（pt）を、上から順に返す
+func ruleRight(t *testing.T, pdf string) []float64 {
+	t.Helper()
+	const dpi = 144
+	data, err := exec.Command("pdftoppm", "-gray", "-r", strconv.Itoa(dpi), "-f", "1", "-l", "1", pdf).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var width, height, max int
+	if _, err := fmt.Sscanf(string(data[:min(len(data), 40)]), "P5\n%d %d\n%d\n", &width, &height, &max); err != nil {
+		t.Fatal(err)
+	}
+	pixels := data[len(data)-width*height:]
+	var rights []float64
+	inRule := false
+	for y := 0; y < height; y++ {
+		run, best, right := 0, 0, 0
+		for x, p := range pixels[y*width : (y+1)*width] {
+			if p < 200 {
+				run++
+				if run > best {
+					best, right = run, x+1
+				}
+			} else {
+				run = 0
+			}
+		}
+		if rule := best > 40; rule && !inRule { // 文字の横の線より長い、続いた線
+			rights = append(rights, float64(right)*72/dpi)
+			inRule = true
+		} else if !rule {
+			inRule = false
+		}
+	}
+	return rights
+}
+
+// 表のセルの中の表は、外側の表と列の数が違っても、内側の表の幅で罫線を引くこと
+func TestNestedTableRules(t *testing.T) {
+	latexReady(t)
+	for _, tool := range []string{"pdftotext", "pdftoppm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " がありません")
+		}
+	}
+	const sep = "+--------------------------+----------+\n"
+	word := regexp.MustCompile(`xMax="([\d.]+)"[^>]*>END<`)
+	cases := map[string][3]string{
+		"1列": {"| END |", "|-----|", "| 1   |"},
+		"3列": {"| a | b | END |", "|---|---|-----|", "| 1 | 2 | 3   |"},
+	}
+	for name, inner := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			text := sep + "| 外                       | B        |\n" + strings.ReplaceAll(sep, "-", "=")
+			for _, line := range inner {
+				text += fmt.Sprintf("| %-24s |          |\n", line)
+			}
+			pdf := buildPDF(t, text+sep, config.Default())
+			out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := word.FindStringSubmatch(string(out))
+			if m == nil {
+				t.Fatalf("内側の表の見出しがない:\n%s", out)
+			}
+			end, _ := strconv.ParseFloat(m[1], 64)
+			// 外側の上端・見出しの下、内側の上端・見出しの下・下端、外側の下端
+			rights := ruleRight(t, pdf)
+			if len(rights) != 6 {
+				t.Fatalf("罫線は6本のはず: %v", rights)
+			}
+			for _, right := range rights[2:5] {
+				if right < end || right > end+20 {
+					t.Errorf("内側の罫線の右端 %.1f が、最後の列の右端 %.1f と合わない", right, end)
+				}
+			}
+		})
+	}
+}
+
+// 表のセルの脚注にコードブロックがあっても組版でき、コードの文字がそのまま出ること。長い表は分割すること
+func TestTableCellFootnoteCode(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	const note = "\n[^c]: コードの脚注。\n\n    ```%s\n    a_b # c %% \\x {y}\n\n    second   line\n    ```\n\n    あとの段落。\n"
+	rows := strings.Repeat("| 行 | x |\n", 60)
+	tables := map[string]string{
+		"見出し":  "| 列[^c] | B |\n|---|---|\n" + rows,
+		"本文":   "| 列 | B |\n|---|---|\n| 1[^c] | 2 |\n" + rows,
+		"p列":   "| 列[^c] | B |\n|" + strings.Repeat("-", 60) + "|" + strings.Repeat("-", 60) + "|\n" + strings.Repeat("| 行 | "+strings.Repeat("ながい文", 20)+" |\n", 30),
+		"項目の中": "- | 列[^c] | B |\n  |---|---|\n  | 1 | 2 |\n",
+		// 本文の脚注にもコードブロックがあると、Pandoc が \VerbatimFootnotes で \footnote を変える
+		"本文の脚注にもコード": "本文[^d]。\n\n| 列[^c] | B |\n|---|---|\n" + rows + "\n[^d]: 別の脚注。\n\n    ```\n    other\n    ```\n",
+	}
+	spaces := regexp.MustCompile(` +`) // コードの空白の幅は、-layout が数える空白の数と合わないことがある
+	for name, table := range tables {
+		for _, lang := range []string{"", "python"} {
+			for _, width := range []string{"auto", "full"} {
+				t.Run(name+"・"+lang+"・"+width, func(t *testing.T) {
+					t.Parallel()
+					cfg := config.Default()
+					cfg.Table.Width = width
+					pdf := buildPDF(t, table+fmt.Sprintf(note, lang), cfg)
+					out, err := exec.Command("pdftotext", "-layout", pdf, "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, want := range []string{"コードの脚注。", `a_b # c % \x {y}`, "second line", "あとの段落。"} {
+						if name == "項目の中" && width == "auto" {
+							break // 分割しない tabular の脚注の文は、コードがなくても出ない（ビルドできることだけを確かめる）
+						}
+						if got := strings.Count(spaces.ReplaceAllString(string(out), " "), want); got != 1 {
+							t.Errorf("%q は1回のはず: %d 回\n%s", want, got, out)
+						}
+					}
+					if pages := strings.Count(string(out), "\f"); name != "項目の中" && pages < 2 {
+						t.Errorf("表が分割されていない: %d ページ", pages)
+					}
+				})
+			}
+		}
+	}
+}
+
+// 見出しのセルの id は、くり返す見出しには付けない（リンクが最後のページに飛ばない）
+func TestLongTableHeadAnchorOnFirstPage(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdfinfo"); err != nil {
+		t.Skip("pdfinfo がありません")
+	}
+	head := "| [列]{#hid} | 生の`\\hypertarget{raw}{字}\\label{rawlabel}`{=latex} |\n|---|---|\n"
+	text := "[列](#hid)。\n\n" + head + strings.Repeat("| 1 | 2 |\n", 100)
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			work := filepath.Join(dir, "work")
+			os.WriteFile(input, []byte(text), 0o644)
+			cfg := config.Default()
+			cfg.Table.Width = width
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg, WorkDir: work}); err != nil {
+				t.Fatal(err)
+			}
+			dests, err := exec.Command("pdfinfo", "-dests", output).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"hid", "raw"} {
+				if !regexp.MustCompile(`(?m)^\s*1 \[.*"` + id + `"$`).Match(dests) {
+					t.Errorf("%s の行き先が1ページ目にない:\n%s", id, dests)
+				}
+			}
+			log, err := os.ReadFile(filepath.Join(work, texName+".log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, warning := range []string{"multiply defined", "already defined", "duplicate"} {
+				if strings.Contains(string(log), warning) {
+					t.Errorf("ログに %q の警告がある", warning)
+				}
+			}
+			aux, _ := os.ReadFile(filepath.Join(work, texName+".aux"))
+			if got := strings.Count(string(aux), `\newlabel{rawlabel}`); got != 1 {
+				t.Errorf("ラベルは1回のはず: %d 回", got)
+			}
+		})
+	}
+}

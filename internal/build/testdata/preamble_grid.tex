@@ -203,6 +203,9 @@
   \global\LT@p@ftn\expandafter{\the\reportmd@ftn}\reportmd@LTftntext{#1}%
   \global\reportmd@ftn\expandafter{\the\LT@p@ftn}\global\LT@p@ftn\expandafter{\the\toks@}\endgroup}
 \newcommand{\reportmdcollectnotes}{\let\@footnotetext\reportmd@ftntext}
+% 続きのページでくり返す見出し行のセル（filter.lua）：リンクの行き先（\hypertarget）とラベル（\label）を付けない。
+% ページごとに出ると、リンクが最後のページに飛び、ラベルが重複する
+\newcommand{\reportmdrepeatedcell}{\let\hypertarget\@secondoftwo\let\label\@gobble}
 \newif\ifreportmd@trial
 \newcommand{\reportmdtablenotes}{\noalign{\ifreportmd@trial\else\the\reportmd@ftn\global\reportmd@ftn{}\fi}}
 % tabularx の試し組みでは、脚注の文を集めない（試し組みの結果は捨てられる）
@@ -243,6 +246,12 @@
 \renewenvironment{Shaded}{}{}
 \fi
 \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,listparameters={\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}}}
+% 表のセルの脚注の中のコードブロック（filter.lua）。reportmdsavecode の中のコードブロックは、出力せずに名前（番号）を付けて
+% 保存し（fancyvrb の SaveVerbatim）、\reportmdusecode{番号} で、保存したコードを組む
+\makeatletter
+\newenvironment{reportmdsavecode}[1]{\def\FVB@Verbatim{\FVB@SaveVerbatim{reportmd#1}}\let\FVE@Verbatim\FVE@SaveVerbatim}{}
+\makeatother
+\newcommand{\reportmdusecode}[1]{\UseVerbatim[breaklines,breakanywhere,listparameters={\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}}]{reportmd#1}}
 \definecolor{reportmdcodebg}{HTML}{F5F5F5}
 \definecolor{reportmdcodeborder}{HTML}{BFBFBF}
 \makeatletter

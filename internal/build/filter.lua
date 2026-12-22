@@ -867,9 +867,10 @@ end
 
 -- 1行分を「a & b & c \\」にする。
 -- 縦に結合されたセル（row_span）の下の行には、空のセルを補う。
--- without_notes なら、セルの中の脚注を外す（longtable で、くり返す見出し行の脚注を二重に数えないため）。
+-- repeated なら、longtable の続きのページでくり返す見出し行とみなし、セルの中の脚注を外し（二重に数えないため）、
+-- リンクの行き先とラベルを付けない（\reportmdrepeatedcell。ページごとに出ると、リンクが最後のページに飛ぶため）。
 -- collect_notes なら、脚注のあるセルで、脚注の文を集めておく（\reportmdcollectnotes。longtable の最初の見出し行）。
-local function render_row(row, defs, pending, is_header, without_notes, collect_notes)
+local function render_row(row, defs, pending, is_header, repeated, collect_notes)
   local ncols = #defs
   local parts = {}
   local cells = row.cells
@@ -902,12 +903,15 @@ local function render_row(row, defs, pending, is_header, without_notes, collect_
           override = true
         end
         local width = spanned_width(defs, col, span)
-        local text = cell_latex(cell, width ~= nil, without_notes)
+        local text = cell_latex(cell, width ~= nil, repeated)
         if is_header then
           text = '\\reportmdtablehead{' .. text .. '}'
         end
         if collect_notes and has_note(cell.contents) then
           text = '\\reportmdcollectnotes' .. text
+        end
+        if repeated and (text:find('\\hypertarget', 1, true) or text:find('\\label', 1, true)) then
+          text = '\\reportmdrepeatedcell' .. text
         end
         if span > 1 or override or letter ~= def.letter then
           text = string.format('\\multicolumn{%d}{%s}{%s}', span,
@@ -922,10 +926,10 @@ local function render_row(row, defs, pending, is_header, without_notes, collect_
 end
 
 -- 表の見出し（上端の線・見出し行・見出しの下の線）の行。
-local function latex_head(tbl, defs, pending, without_notes, collect_notes)
+local function latex_head(tbl, defs, pending, repeated, collect_notes)
   local head = { '\\reportmdruletop' }
   for _, row in ipairs(tbl.head.rows) do
-    head[#head + 1] = render_row(row, defs, pending, true, without_notes, collect_notes)
+    head[#head + 1] = render_row(row, defs, pending, true, repeated, collect_notes)
   end
   if #tbl.head.rows > 0 then
     head[#head + 1] = '\\reportmdruleheader'
@@ -981,7 +985,7 @@ end
 
 -- 表全体を longtable（width が full なら xltabular）の LaTeX にする。
 -- 1ページに収まらない表は、ページをまたいで分割し、続きのページでも見出しをくり返す
--- （くり返す見出し行からは、脚注を外す）。
+-- （くり返す見出し行からは、脚注と、リンクの行き先・ラベルを外す）。
 -- 分割したページの下端には下端の線を引く（\endfoot。\reportmdtablebreakfoot は、行の間の線と重ねるための空き）。
 -- 表の最後の下端の線とキャプションは、\endlastfoot にせず、最後の行と改ページさせずに続ける
 -- （\endlastfoot が \endfoot より高いと、longtable は最後の行と別のページに置くことがあるため）。
@@ -2065,6 +2069,56 @@ local function mark_unsplit_tables(doc)
   end })
 end
 
+-- LaTeX：表のセルの脚注の中のコードブロック。セルの内容は命令の引数（\multicolumn・\footnote など）になり、
+-- その中では、文字をそのまま読む環境（Verbatim）を使えない。そこで、コードを文書の先頭で名前を付けて保存しておき
+-- （reportmdsavecode 環境。文字は何も出さない）、脚注の中では、保存したコードを \reportmdusecode で呼び出す。
+-- 保存するコードを文書に CodeBlock のまま置くので、構文の色を付ける命令も Pandoc が定義する。
+local saved_codes = pandoc.List({})
+
+local function save_note_codes(doc)
+  if not FORMAT:match('latex') then
+    return doc
+  end
+  local save = { CodeBlock = function(code)
+    saved_codes:insert(code)
+    return pandoc.RawBlock('latex', '\\begin{reportmdcode}\\reportmdusecode{' .. #saved_codes .. '}\\end{reportmdcode}')
+  end }
+  local in_notes = { Note = function(note)
+    return note:walk(save)
+  end }
+  local function save_rows(rows)
+    for _, row in ipairs(rows) do
+      for _, cell in ipairs(row.cells) do
+        cell.contents = pandoc.Blocks(cell.contents):walk(in_notes)
+      end
+    end
+    return rows
+  end
+  return doc:walk({ Table = function(tbl)
+    tbl.head.rows = save_rows(tbl.head.rows)
+    for _, body in ipairs(tbl.bodies) do
+      body.head = save_rows(body.head)
+      body.body = save_rows(body.body)
+    end
+    tbl.foot.rows = save_rows(tbl.foot.rows)
+    return tbl
+  end })
+end
+
+local function add_saved_codes(doc)
+  local blocks = pandoc.List({})
+  for i, code in ipairs(saved_codes) do
+    blocks:extend({
+      pandoc.RawBlock('latex', '\\begin{reportmdsavecode}{' .. i .. '}'),
+      code,
+      pandoc.RawBlock('latex', '\\end{reportmdsavecode}'),
+    })
+  end
+  blocks:extend(doc.blocks)
+  doc.blocks = blocks
+  return doc
+end
+
 -- 設定を読み、図表・数式の名前と番号の対応を作る走査を先に行い、そのあとで変換の走査を行う。
 return {
   {
@@ -2073,7 +2127,7 @@ return {
       read_cover(meta)
     end,
     Pandoc = function(doc)
-      doc = mark_unsplit_tables(doc)
+      doc = save_note_codes(mark_unsplit_tables(doc))
       collect_labels(doc)
       doc = number_equations(doc)
       return prepare_bibliography(doc)
@@ -2098,6 +2152,7 @@ return {
     Pandoc = function(doc)
       doc = add_cover(doc) or doc
       doc = add_code_css(doc) or doc
+      doc = add_saved_codes(doc)
       return add_notes(doc) or doc
     end,
   },
