@@ -15,7 +15,7 @@ import (
 // testdata の preamble_*.tex と meta_*.json は、Ruby 版 reportmd が同じ設定から
 // 生成したもの。Go 版でも、同じプリアンブルとメタデータになることを確かめる。
 // Go 版で加えた行（コードの中の欧文と和文のアキをなくす設定、コードブロック・文中のコードの書式、
-// 長い表をページをまたいで分割する longtable の命令）は preamble_*.tex に、
+// 長い表をページをまたいで分割する longtable の命令、PDF からコピーした文字を書いたとおりにする設定）は preamble_*.tex に、
 // Go 版で加えた項目（code_*）は meta_*.json にも足してある。
 var goldenCases = []string{"default", "grid", "custom", "misc"}
 
@@ -276,5 +276,18 @@ func TestPreambleHeadingRules(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s がない:\n%s", want, got)
 		}
+	}
+}
+
+// PDF からコピーしたコードが、書いたとおりの文字になるようにする（issue #25）。
+// 既定の等幅フォントは「-」と「‑」（U+2011）、「|」と「￨」（U+FFE8）に同じ字形を使うので、
+// 字形ごとに元の文字（ActualText）を PDF に書く。
+func TestPreambleActualText(t *testing.T) {
+	for _, name := range goldenCases {
+		t.Run(name, func(t *testing.T) {
+			if got := Preamble(loadCase(t, name)); !strings.Contains(got, `\XeTeXgenerateactualtext=1`) {
+				t.Errorf("\\XeTeXgenerateactualtext=1 がない:\n%s", got)
+			}
+		})
 	}
 }
