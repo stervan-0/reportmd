@@ -267,9 +267,10 @@
   \if t\reportmd@cappos\xdef\reportmdtablefirstheight{\the\ht\reportmdcaptionbox}\else\xdef\reportmdtablelastdepth{\the\dp\reportmdcaptionbox}\fi}
 \newcommand{\reportmdcaptionplace}{ {{- if .TableCentered}}\hfil\hbox to\z@{\hss\copy\reportmdcaptionbox\hss}{{else}}\rlap{\copy\reportmdcaptionbox}{{end}}\hfil}
 \newcommand{\reportmdcaptiontop}[1]{\multispan{#1}\reportmdcaptionplace\cr\noalign{\vskip\reportmdcaptiongap}}
-% 下のキャプション：\reportmdcaptionbottom{列の数} キャプション \reportmdcaptionbottomend
+% 下のキャプション：\reportmdcaptionbottom{列の数} キャプション \reportmdcaptionbottomend。
+% 表の最後の行になるので、下端の線がないときと同じく、あとに高さ 0 の線を置く（キャプションの深さをページの高さに数える）
 \newcommand{\reportmdcaptionbottom}[1]{\noalign{\vskip\reportmdcaptiongap}\multispan{#1}\reportmdcaptionbegin{b}}
-\newcommand{\reportmdcaptionbottomend}{\reportmdcaptionend\reportmdcaptionplace\cr\reportmdtablenotes}
+\newcommand{\reportmdcaptionbottomend}{\reportmdcaptionend\reportmdcaptionplace\cr\noalign{\nobreak}\reportmdhrule{0pt}\reportmdtablenotes}
 \makeatother
 % 縦の罫線（列の間 vrule と、表の左右の端 vside）
 \newcommand{\reportmdvrule}{ {{- if .RuleVertical}}\vrule width {{.RuleVertical}}{{end -}} }

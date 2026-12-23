@@ -1642,9 +1642,9 @@ func TestNoBlankPageBeforeTableWithLongFootnote(t *testing.T) {
 	}
 }
 
-// 下端の線がない・行の間の線より細い表が、ページの下端の近くで終わっても、行のあるページに見出し行が1回ずつ出て、
-// 見出し行だけのページができないこと
-func TestTableBreakWithoutBottomRule(t *testing.T) {
+// 表（下端の線がない・行の間の線より細い、下にキャプションがある）が、ページの下端の近くで終わっても、
+// 行のあるページに見出し行が1回ずつ出て、見出し行だけのページができないこと
+func TestTableEndNearPageBottom(t *testing.T) {
 	latexReady(t)
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext がありません")
@@ -1652,13 +1652,17 @@ func TestTableBreakWithoutBottomRule(t *testing.T) {
 	cases := []struct {
 		name           string
 		rules          map[string]any
+		caption        string  // 表の下に置くキャプション（なければ空）
 		from, to, step float64 // 表の前の段落から下の、ページの残りの高さ（pt）
 	}{
-		{"下端の線なし", map[string]any{"bottom": false}, 211, 219, 1.5},
-		{"下端の線なし・行の間の線あり", map[string]any{"bottom": false, "rows": "0.4pt"}, 215, 222, 1.5},
+		{"下端の線なし", map[string]any{"bottom": false}, "", 211, 219, 1.5},
+		{"下端の線なし・行の間の線あり", map[string]any{"bottom": false, "rows": "0.4pt"}, "", 215, 222, 1.5},
 		// 表の脚の高さが負だと、表の全体が入るのに、見出し行だけのページができる
-		{"下端の線なし・行の間の線あり・全体が入る", map[string]any{"bottom": false, "rows": "0.4pt"}, 222.4, 223.6, 0.3},
-		{"下端の線が行の間の線より細い", map[string]any{"bottom": "0.2pt", "rows": "1pt"}, 225.6, 227.6, 0.4},
+		{"下端の線なし・行の間の線あり・全体が入る", map[string]any{"bottom": false, "rows": "0.4pt"}, "", 222.4, 223.6, 0.3},
+		{"下端の線が行の間の線より細い", map[string]any{"bottom": "0.2pt", "rows": "1pt"}, "", 225.6, 227.6, 0.4},
+		{"下のキャプション", nil, "キャ gyp", 238.4, 240.4, 0.4},
+		{"下のキャプション・下端の線なし", map[string]any{"bottom": false}, "キャ gyp", 236.8, 239.2, 0.4},
+		{"下のキャプション・数式", nil, "式 $\\dfrac{a}{b}$", 238, 250, 1},
 	}
 	row := regexp.MustCompile(`(?m)^\s*r\d`)
 	for _, c := range cases {
@@ -1669,7 +1673,12 @@ func TestTableBreakWithoutBottomRule(t *testing.T) {
 				cfg := config.Default()
 				cfg.Table.Rules = maps.Clone(cfg.Table.Rules)
 				maps.Copy(cfg.Table.Rules, c.rules)
-				text := fmt.Sprintf("```{=latex}\n\\clearpage\\vspace*{\\dimexpr\\textheight-%.1fpt}\n```\n\n始。\n\n| 欄 | KEY |\n|---|---|\n", rest)
+				caption := ""
+				if c.caption != "" {
+					cfg.Caption.TablePosition = "bottom"
+					caption = "![t:" + c.caption + "]\n"
+				}
+				text := fmt.Sprintf("```{=latex}\n\\clearpage\\vspace*{\\dimexpr\\textheight-%.1fpt}\n```\n\n始。\n\n%s| 欄 | KEY |\n|---|---|\n", rest, caption)
 				for r := 0; r < 10; r++ {
 					text += fmt.Sprintf("| r%d | v |\n", r)
 				}
