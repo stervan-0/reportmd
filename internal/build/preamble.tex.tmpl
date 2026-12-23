@@ -124,7 +124,8 @@
 % 表の改ページ（\LT@output）は、次のとき、longtable のとおりにすると体裁が崩れるので、置き換える。
 %   - 表の前で改ページするとき。\LT@start は脚注の文の高さを数えないので、表を始めたあとで、最初の行の脚注が入らずに、
 %     表の前（見出しの前）で改ページすることがある。表がまだ始まっていないので、表の脚とくり返す見出し行を付けない。
-%     始まったかどうかは、表の最初の見出し行の前に置いた印（\marks）が、改ページの位置より前にあるかで調べる
+%     始まったかどうかは、表の最初の見出し行のあとに置いた印（\marks）が、改ページの位置より前にあるかで調べる
+%     （見出し行の前に置くと、印だけのページができて、白紙のページが出ることがある）
 %     前のページから続く長い脚注だけでページが埋まり、本文の部分が空のときも、表の脚とくり返す見出し行を付けない
 %     （付けると、くり返す見出し行が、次のページで二重になる）
 %   - 表の終わりで、脚注の文がページに入りきらず、残りが次のページに続くとき（\insertpenalties が正）。longtable は表を
@@ -144,7 +145,7 @@
     \setbox\@tempboxa\vbox{\unvcopy\@cclv}\ifdim\ht\@tempboxa>\z@\else\let\reportmd@next\reportmd@shippage\fi
   \fi
   \reportmd@next}
-\patchcmd{\LT@start}{\ifvoid\LT@firsthead\copy}{\marks\reportmd@tablemark{\the\c@LT@tables}\ifvoid\LT@firsthead\copy}{\let\LT@output\reportmd@output}{\reportmd@patchfailed{\string\LT@start}}
+\patchcmd{\LT@start}{\box\LT@firsthead\fi\nobreak}{\box\LT@firsthead\fi\nobreak\marks\reportmd@tablemark{\the\c@LT@tables}}{\let\LT@output\reportmd@output}{\reportmd@patchfailed{\string\LT@start}}
 % \dimen@ii：表の最初のまとまり（見出し行・最初の行・表の脚）の高さ。ページの縮みしろ（\pageshrink）を
 % 使っても入らないように空き（このページの残りと縮みしろより 1sp 大きい）を足して、見出しの前で改ページさせる。
 % 空きは、それ以上大きくしない（見出しと一緒に送った次のページでも、この改ページの位置（\penalty9999）が

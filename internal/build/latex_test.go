@@ -1600,6 +1600,47 @@ func TestTableFootnotesAtPageBoundary(t *testing.T) {
 	}
 }
 
+// 1ページを超える脚注のすぐあとに別の脚注があっても、表の前に白紙のページができないこと
+func TestNoBlankPageBeforeTableWithLongFootnote(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	long := "始。" + strings.Repeat("長い文。", 600)
+	cases := map[string]string{
+		"最初の行と次の行":  "| 欄 | KEY |\n|---|---|\n| r0[^a] | v |\n| r1[^b] | v |\n| r2 | v |\n",
+		"見出し行と最初の行": "| 欄[^a] | KEY |\n|---|---|\n| r0[^b] | v |\n| r1 | v |\n| r2 | v |\n",
+	}
+	for name, table := range cases {
+		for _, width := range []string{"auto", "full"} {
+			for _, paragraphs := range []int{3, 20} {
+				t.Run(fmt.Sprintf("%s・%s・段落%d個", name, width, paragraphs), func(t *testing.T) {
+					t.Parallel()
+					cfg := config.Default()
+					cfg.Table.Width = width
+					text := strings.Repeat("段落。\n\n", paragraphs) + table + "\nあと。\n\n[^a]: " + long + "\n\n[^b]: 短い注。\n"
+					out, err := exec.Command("pdftotext", "-layout", buildPDF(t, text, cfg), "-").Output()
+					if err != nil {
+						t.Fatal(err)
+					}
+					pages := strings.Split(strings.TrimSuffix(string(out), "\f"), "\f")
+					for i, page := range pages {
+						if regexp.MustCompile(`^\s*\d*\s*$`).MatchString(page) {
+							t.Errorf("%d ページ目が白紙", i+1)
+						}
+					}
+					for want, count := range map[string]int{"KEY": 1, "長": 600, "短い注": 1} {
+						// 文は行やページの途中で切れる（間にページ番号が入る）ので、空白を除き、長い文は1文字で数える
+						if got := strings.Count(strings.Join(strings.Fields(string(out)), ""), want); got != count {
+							t.Errorf("%q は %d 回のはず: %d 回", want, count, got)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // 表のセル・見出し・キャプションの脚注の中に表があっても、組版でき、脚注の表が1回だけ出ること
 func TestTableInTableFootnote(t *testing.T) {
 	latexReady(t)
