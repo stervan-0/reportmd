@@ -3,6 +3,7 @@ package build
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1637,6 +1638,57 @@ func TestNoBlankPageBeforeTableWithLongFootnote(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// 下端の線がない・行の間の線より細い表が、ページの下端の近くで終わっても、行のあるページに見出し行が1回ずつ出て、
+// 見出し行だけのページができないこと
+func TestTableBreakWithoutBottomRule(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	cases := []struct {
+		name           string
+		rules          map[string]any
+		from, to, step float64 // 表の前の段落から下の、ページの残りの高さ（pt）
+	}{
+		{"下端の線なし", map[string]any{"bottom": false}, 211, 219, 1.5},
+		{"下端の線なし・行の間の線あり", map[string]any{"bottom": false, "rows": "0.4pt"}, 215, 222, 1.5},
+		// 表の脚の高さが負だと、表の全体が入るのに、見出し行だけのページができる
+		{"下端の線なし・行の間の線あり・全体が入る", map[string]any{"bottom": false, "rows": "0.4pt"}, 222.4, 223.6, 0.3},
+		{"下端の線が行の間の線より細い", map[string]any{"bottom": "0.2pt", "rows": "1pt"}, 225.6, 227.6, 0.4},
+	}
+	row := regexp.MustCompile(`(?m)^\s*r\d`)
+	for _, c := range cases {
+		for i := 0; c.from+float64(i)*c.step <= c.to; i++ {
+			rest := c.from + float64(i)*c.step
+			t.Run(fmt.Sprintf("%s・%.1fpt", c.name, rest), func(t *testing.T) {
+				t.Parallel()
+				cfg := config.Default()
+				cfg.Table.Rules = maps.Clone(cfg.Table.Rules)
+				maps.Copy(cfg.Table.Rules, c.rules)
+				text := fmt.Sprintf("```{=latex}\n\\clearpage\\vspace*{\\dimexpr\\textheight-%.1fpt}\n```\n\n始。\n\n| 欄 | KEY |\n|---|---|\n", rest)
+				for r := 0; r < 10; r++ {
+					text += fmt.Sprintf("| r%d | v |\n", r)
+				}
+				out, err := exec.Command("pdftotext", "-layout", buildPDF(t, text+"\nあと。\n", cfg), "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows := 0
+				for i, page := range strings.Split(string(out), "\f") {
+					n, heads := len(row.FindAllString(page, -1)), strings.Count(page, "KEY")
+					rows += n
+					if want := min(n, 1); heads != want {
+						t.Errorf("%d ページ目：表の行が %d 行あり、見出し行は %d 回のはず: %d 回", i+1, n, want, heads)
+					}
+				}
+				if rows != 10 {
+					t.Errorf("表の行の数: %d", rows)
+				}
+			})
 		}
 	}
 }

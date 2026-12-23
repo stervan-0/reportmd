@@ -208,11 +208,14 @@
 \newcommand{\reportmdhrule}[1]{\ifx\hline\LT@hline\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
   {\multispan\LT@cols\unskip\leaders\hrule height #1\hfill\cr}{\noalign{\hrule height #1}}}
 % 使わない線は、空の命令にする。行の間の線の前では改ページしない（改ページは線のあと）
+% 下端の線だけは、使わなくても高さ 0 の線（PDF には出ない）を置く。何もないと、最後の行の深さが、表の終わりでページを
+% 組み直すときに初めてページの高さに数えられ、あふれて、表の途中で（続きのページの見出し行のないまま）改ページする
 \newcommand{\reportmdruletop}{\reportmdhrule{0.8pt}}
 \newcommand{\reportmdruleheader}{\reportmdhrule{1.2pt}}
 \newcommand{\reportmdrulebottom}{\reportmdhrule{0.8pt}}
 \newcommand{\reportmdrulerows}{}
-% 分割したページの下端の線を、行の間の線に重ねる
+% 分割したページの下端の線を、行の間の線に重ねる。重ねる空きは、下端の線の太さまでにする（表の脚の高さが負になると、
+% 表の全体が入るページで分割され、見出し行だけのページができる）
 \newcommand{\reportmdtablebreakfoot}{}
 % 表のキャプション。本文の書式で箱（\reportmdcaptionbox）に組み、表の中の行（\reportmdcaptiontop・\reportmdcaptionbottom。
 % #1：列の数）に置く。キャプションは \reportmdcaptionbegin{t|b}（t なら表の上、b なら表の下）と \reportmdcaptionend の間に

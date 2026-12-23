@@ -43,6 +43,7 @@ type preambleVars struct {
 
 	TableCentered                bool
 	TableRowsRule                string
+	TableBottomRule              string
 	TableFontSize, TableBaseline string
 	TableCellPadding             string
 	TableRowSpacing              string
@@ -120,6 +121,7 @@ func Preamble(cfg *config.Config) string {
 	}
 	vars.TableCentered = cfg.Table.Position != "left"
 	vars.TableRowsRule = cfg.Rule("rows")
+	vars.TableBottomRule = cfg.Rule("bottom")
 	vars.TableFontSize = number(tableSize)
 	vars.TableBaseline = number(tableSize * baselineRatio)
 	vars.TableCellPadding = cfg.Table.CellPadding
