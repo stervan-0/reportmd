@@ -1512,6 +1512,7 @@ func TestPDFCodeTextAsWritten(t *testing.T) {
 // 脚注のある表がページの境目に来ても、体裁が崩れないこと。
 //   - 表の前で改ページされたときに、くり返し用の見出し行と下端の線を出さない
 //   - 表の終わりで脚注の文が次のページに続くときに、見出し行のないページができない
+//   - 脚注だけのページのあとで、見出し行が二重にならない
 //
 // 表の前の段落の数を変えて、境目の前後を調べる
 func TestTableFootnotesAtPageBoundary(t *testing.T) {
@@ -1534,6 +1535,8 @@ func TestTableFootnotesAtPageBoundary(t *testing.T) {
 		{"最後の行・full", "", "full", "", "", "末注。" + strings.Repeat("セル注の文。", 20), 8, 26, 4},
 		{"最後の行のコード", "", "auto", "", "", "末注" + code, 8, 26, 4},
 		{"最後の行・長い表", "", "auto", "", "", "末注。" + long, 60, 14, 5},
+		// 脚注だけのページができ、そのあとに表が続く
+		{"1ページを超える脚注", "", "auto", "", "行注。" + strings.Repeat("長い文。", 1300), "末注。", 8, 14, 3},
 	}
 	row := regexp.MustCompile(`(?m)^\s*r\d+`)
 	header := regexp.MustCompile(`欄\d?\s+KEY`)

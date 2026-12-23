@@ -110,10 +110,12 @@
 \let\reportmd@restoremaxdepth\relax
 \patchcmd{\LT@start}{\maxdepth\z@}{\edef\reportmd@restoremaxdepth{\maxdepth\the\maxdepth\relax}\maxdepth\z@}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\endlongtable}{\endgraf\penalty -\LT@end@pen}{\reportmd@restoremaxdepth\endgraf\penalty -\LT@end@pen}{}{\reportmd@patchfailed{\string\endlongtable}}
-% 表の改ページ（\LT@output）は、次の2つのとき、longtable のとおりにすると体裁が崩れるので、置き換える。
+% 表の改ページ（\LT@output）は、次のとき、longtable のとおりにすると体裁が崩れるので、置き換える。
 %   - 表の前で改ページするとき。\LT@start は脚注の文の高さを数えないので、表を始めたあとで、最初の行の脚注が入らずに、
 %     表の前（見出しの前）で改ページすることがある。表がまだ始まっていないので、表の脚とくり返す見出し行を付けない。
 %     始まったかどうかは、表の最初の見出し行の前に置いた印（\marks）が、改ページの位置より前にあるかで調べる
+%     前のページから続く長い脚注だけでページが埋まり、本文の部分が空のときも、表の脚とくり返す見出し行を付けない
+%     （付けると、くり返す見出し行が、次のページで二重になる）
 %   - 表の終わりで、脚注の文がページに入りきらず、残りが次のページに続くとき（\insertpenalties が正）。longtable は表を
 %     ページに戻して続きを組むが、残りの文も一緒に戻り、今度は入らないので、表の途中で（表の脚と見出し行のないまま）改ページする。
 %     表の行はすべてこのページに入っているので、戻さずに、ここでページを終える
@@ -128,6 +130,7 @@
   \else
     \edef\reportmd@tableid{\the\c@LT@tables}\edef\@tempa{\botmarks\reportmd@tablemark}%
     \ifx\@tempa\reportmd@tableid\else\let\reportmd@next\reportmd@shippage\fi
+    \setbox\@tempboxa\vbox{\unvcopy\@cclv}\ifdim\ht\@tempboxa>\z@\else\let\reportmd@next\reportmd@shippage\fi
   \fi
   \reportmd@next}
 \patchcmd{\LT@start}{\ifvoid\LT@firsthead\copy}{\marks\reportmd@tablemark{\the\c@LT@tables}\ifvoid\LT@firsthead\copy}{\let\LT@output\reportmd@output}{\reportmd@patchfailed{\string\LT@start}}
