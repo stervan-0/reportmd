@@ -1508,3 +1508,91 @@ func TestPDFCodeTextAsWritten(t *testing.T) {
 		}
 	}
 }
+
+// 脚注のある表がページの境目に来ても、体裁が崩れないこと。
+//   - 表の前で改ページされたときに、くり返し用の見出し行と下端の線を出さない
+//   - 表の終わりで脚注の文が次のページに続くときに、見出し行のないページができない
+//
+// 表の前の段落の数を変えて、境目の前後を調べる
+func TestTableFootnotesAtPageBoundary(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	long := strings.Repeat("長い文。", 60)
+	code := "。\n\n    ```\n    a\n    b\n    ```"
+	cases := []struct {
+		name, before, width    string
+		head, first, last      string // 見出し行・最初の行・最後の行の脚注の文（なければ空）
+		rows                   int
+		minParagraph, maxCount int
+	}{
+		{"見出しのあと", "#1 節の題\n\n", "auto", "見出注。", "行注。", "", 10, 30, 3},
+		{"段落のあと", "", "auto", "見出注。", "行注。", "", 10, 31, 3},
+		{"見出し行の長い脚注", "#1 節の題\n\n", "auto", "見出注。" + long, "", "", 10, 26, 4},
+		{"最初の行の長い脚注・full", "", "full", "", "行注。" + long, "", 10, 27, 4},
+		{"最後の行・full", "", "full", "", "", "末注。" + strings.Repeat("セル注の文。", 20), 8, 26, 4},
+		{"最後の行のコード", "", "auto", "", "", "末注" + code, 8, 26, 4},
+		{"最後の行・長い表", "", "auto", "", "", "末注。" + long, 60, 14, 5},
+	}
+	row := regexp.MustCompile(`(?m)^\s*r\d+`)
+	header := regexp.MustCompile(`欄\d?\s+KEY`)
+	for _, c := range cases {
+		for paragraphs := c.minParagraph; paragraphs < c.minParagraph+c.maxCount; paragraphs++ {
+			t.Run(fmt.Sprintf("%s・段落%d個", c.name, paragraphs), func(t *testing.T) {
+				t.Parallel()
+				var text, notes strings.Builder
+				note := func(id, body string) string {
+					if body == "" {
+						return ""
+					}
+					fmt.Fprintf(&notes, "\n[^%s]: %s\n", id, body)
+					return "[^" + id + "]"
+				}
+				for i := 0; i < paragraphs; i++ {
+					fmt.Fprintf(&text, "段落%d。\n\n", i)
+				}
+				fmt.Fprintf(&text, "%s| 欄%s | KEY |\n|---|---|\n", c.before, note("h", c.head))
+				for i := 0; i < c.rows; i++ {
+					mark := ""
+					if i == 0 {
+						mark = note("f", c.first)
+					} else if i == c.rows-1 {
+						mark = note("l", c.last)
+					}
+					fmt.Fprintf(&text, "| r%d%s | v |\n", i, mark)
+				}
+				cfg := config.Default()
+				cfg.Table.Width = c.width
+				pdf := buildPDF(t, text.String()+"\n表のあと。\n"+notes.String(), cfg)
+				out, err := exec.Command("pdftotext", "-layout", pdf, "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows, lastRow := 0, regexp.MustCompile(fmt.Sprintf(`(?m)^\s*r%d`, c.rows-1))
+				for i, page := range strings.Split(string(out), "\f") {
+					n := len(row.FindAllString(page, -1))
+					rows += n
+					want := 0
+					if n > 0 {
+						want = 1
+					}
+					if got := len(header.FindAllString(page, -1)); got != want {
+						t.Errorf("%d ページ目：表の行が %d 行あり、見出し行は %d 回のはず: %d 回\n%s", i+1, n, want, got, page)
+					}
+					// 脚注の文は、番号のある行と同じページから始まる
+					first := regexp.MustCompile(`(?m)^\s*r0`).MatchString(page)
+					for text, here := range map[string]bool{"見出注": first && c.head != "", "行注": first && c.first != "",
+						"末注": lastRow.MatchString(page) && c.last != ""} {
+						if strings.Contains(page, text) != here {
+							t.Errorf("%d ページ目：脚注 %q が、番号と別のページにある\n%s", i+1, text, page)
+						}
+					}
+				}
+				if rows != c.rows {
+					t.Errorf("表の行の数: %d", rows)
+				}
+			})
+		}
+	}
+}
