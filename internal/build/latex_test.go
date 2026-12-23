@@ -1599,3 +1599,54 @@ func TestTableFootnotesAtPageBoundary(t *testing.T) {
 		}
 	}
 }
+
+// 表のセル・見出し・キャプションの脚注の中に表があっても、組版でき、脚注の表が1回だけ出ること
+func TestTableInTableFootnote(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	const pipe = "\n[^%[1]s]: 注%[1]s。\n\n    | IN%[1]s | y |\n    |---|---|\n    | VAL%[1]s | 2 |\n"
+	// 列の幅が決まっている表（p 列）
+	const grid = "\n[^%[1]s]: 注%[1]s。\n\n    +-------+-----+\n    | IN%[1]s   | y   |\n    +=======+=====+\n    | VAL%[1]s  | 2   |\n    +-------+-----+\n"
+	const wide = "------------------------------------------------------------"
+	cases := map[string]struct {
+		text string
+		ids  []string
+	}{
+		"本文のセル":         {"| 列 | b |\n|---|---|\n| 1[^c] | 2 |\n", []string{"c"}},
+		"見出しのセル":        {"| 列[^h] | b |\n|---|---|\n| 1 | 2 |\n", []string{"h"}},
+		"見出しと本文とキャプション": {"![t:題[^t]]\n| 列[^h] | b |\n|---|---|\n| 1[^c] | 2[^d] |\n", []string{"t", "h", "c", "d"}},
+		"p列":  {"| 列[^h] | b |\n|" + wide + "|" + wide + "|\n| 1[^c] | 2 |\n", []string{"h", "c"}},
+		"長い表": {"| 列 | b |\n|---|---|\n" + strings.Repeat("| x | y |\n", 60) + "| 1[^c] | 2 |\n", []string{"c"}},
+	}
+	for name, c := range cases {
+		for _, style := range [][3]string{{"auto", "パイプ表", pipe}, {"auto", "グリッド表", grid}, {"full", "パイプ表", pipe}, {"full", "グリッド表", grid}} {
+			width, note := style[0], style[2]
+			t.Run(name+"・"+width+"・"+style[1], func(t *testing.T) {
+				t.Parallel()
+				text := c.text
+				for _, id := range c.ids {
+					text += fmt.Sprintf(note, id)
+				}
+				cfg := config.Default()
+				cfg.Table.Width = width
+				// 脚注に表のある表のあとでも、ふつうの表が組めること
+				text += "\nあと。\n\n| 後 | b |\n|---|---|\n| AFTER | 2 |\n"
+				out, err := exec.Command("pdftotext", "-layout", buildPDF(t, text, cfg), "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				wants := []string{"AFTER"}
+				for _, id := range c.ids {
+					wants = append(wants, "IN"+id, "VAL"+id)
+				}
+				for _, want := range wants {
+					if got := strings.Count(string(out), want); got != 1 {
+						t.Errorf("%q は1回のはず: %d 回\n%s", want, got, out)
+					}
+				}
+			})
+		}
+	}
+}

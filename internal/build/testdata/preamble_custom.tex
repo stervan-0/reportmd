@@ -110,6 +110,9 @@
 \let\reportmd@restoremaxdepth\relax
 \patchcmd{\LT@start}{\maxdepth\z@}{\edef\reportmd@restoremaxdepth{\maxdepth\the\maxdepth\relax}\maxdepth\z@}{}{\reportmd@patchfailed{\string\LT@start}}
 \patchcmd{\endlongtable}{\endgraf\penalty -\LT@end@pen}{\reportmd@restoremaxdepth\endgraf\penalty -\LT@end@pen}{}{\reportmd@patchfailed{\string\endlongtable}}
+% p 列（X 列）のセルの脚注の文（\LT@p@ftn）は、出す前に消す。longtable は出したあとで消すので、脚注の文の中に p 列のある表が
+% あると、その表のセルの終わりで同じ文をまた出そうとして、終わらなくなる
+\patchcmd{\LT@endpbox}{\the\LT@p@ftn\global\LT@p@ftn{}}{\expandafter\global\expandafter\LT@p@ftn\expandafter{\expandafter}\the\LT@p@ftn}{}{\reportmd@patchfailed{\string\LT@endpbox}}
 % 表の改ページ（\LT@output）は、次のとき、longtable のとおりにすると体裁が崩れるので、置き換える。
 %   - 表の前で改ページするとき。\LT@start は脚注の文の高さを数えないので、表を始めたあとで、最初の行の脚注が入らずに、
 %     表の前（見出しの前）で改ページすることがある。表がまだ始まっていないので、表の脚とくり返す見出し行を付けない。
