@@ -7,7 +7,7 @@ Go で書いた1つの実行ファイルで動きます（Ruby などの実行�
 ## 必要なもの
 
 - Pandoc
-- XeLaTeX（TeX Live など。`xeCJK`・`fvextra`・`framed` パッケージを含むもの）
+- XeLaTeX（TeX Live など。`xeCJK`・`fvextra`・`framed`・`xltabular` パッケージを含むもの）
 - 既定のフォント：IPAex明朝・IPAexゴシック・Noto Sans Mono CJK JP（設定で変更できます）
 - ビルドする場合のみ：Go 1.22 以上
 
