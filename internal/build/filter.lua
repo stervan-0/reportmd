@@ -1337,6 +1337,7 @@ end
 -- 図は画像の {#名前}、表は ![t:...]{#名前} で名前を付け、本文で @名前 と書くと、
 -- 「図1」「表2」のように、ラベルと番号に置き換える。
 -- Pandoc は @名前 を引用（Cite）として読むので、Cite を置き換える。
+-- 直前が日本語の @名前 は引用として読まれないので、先に restore_references で引用にする。
 
 local labels = {} -- 名前 -> 「図1」など
 
@@ -1370,6 +1371,132 @@ end
 -- bibliography がない、または読めなければ空。
 local citation_keys = {}
 local has_bibliography = false
+
+-- 日本語などの記号（、。「」（）・→ など）。文字として数えないもの
+local symbol_ranges = {
+  { 0x80, 0xA9 }, { 0xAB, 0xB1 }, { 0xB4, 0xB4 }, { 0xB6, 0xB8 }, { 0xBB, 0xBB }, { 0xBF, 0xBF },
+  { 0xD7, 0xD7 }, { 0xF7, 0xF7 }, { 0x2000, 0x206F }, { 0x20A0, 0x20CF }, { 0x2190, 0x245F },
+  { 0x2500, 0x2775 }, { 0x2794, 0x2BFF }, { 0x3000, 0x3004 }, { 0x3008, 0x3020 }, { 0x3030, 0x3030 },
+  { 0x30A0, 0x30A0 }, { 0x30FB, 0x30FB }, { 0xFF00, 0xFF0F }, { 0xFF1A, 0xFF20 }, { 0xFF3B, 0xFF40 },
+  { 0xFF5B, 0xFF65 }, { 0xFFE0, 0xFFFF },
+}
+
+-- 文字番号 code が、日本語などの（ASCII でない）文字か
+local function is_wide_letter(code)
+  if code == nil or code < 0x80 then
+    return false
+  end
+  for _, range in ipairs(symbol_ranges) do
+    if code >= range[1] and code <= range[2] then
+      return false
+    end
+  end
+  return true
+end
+
+local function is_name_letter(code)
+  return is_wide_letter(code) or (code ~= nil and code < 0x80 and utf8.char(code):match('[%w_]') ~= nil)
+end
+
+-- 文字番号の並び codes の at 番目から始まる名前（@ の後ろ）を読み、名前と、その次の位置を返す。
+-- なければ nil。Pandoc と同じく、記号は、間に1つだけ挟まるもの（fig:a.b）を名前に含める。
+local function read_name(codes, at)
+  if codes[at] == 0x7B then -- {名前}
+    local close = at + 1
+    while codes[close] ~= nil and codes[close] ~= 0x7D and codes[close] ~= 0x7B do
+      close = close + 1
+    end
+    if codes[close] ~= 0x7D or close == at + 1 then
+      return nil
+    end
+    return utf8.char(table.unpack(codes, at + 1, close - 1)), close + 1
+  end
+  local stop = at
+  while is_name_letter(codes[stop]) or (stop > at and codes[stop] ~= nil and codes[stop] < 0x80
+      and utf8.char(codes[stop]):match('[:.#$%%&%-+?<>~/]') and is_name_letter(codes[stop + 1])) do
+    stop = stop + 1
+  end
+  if stop == at then
+    return nil
+  end
+  return utf8.char(table.unpack(codes, at, stop - 1)), stop
+end
+
+-- 文字列 text の中の、直前が日本語の @名前・@{名前} を引用（Cite）にした並びを返す。なければ nil。
+-- before は、text の直前の文字の文字番号（なければ nil）。
+local function split_references(text, before)
+  local codes = { utf8.codepoint(text, 1, -1) }
+  local result = pandoc.List({})
+  local start, at = 1, 1 -- まだ出していない文字の先頭と、調べている位置
+  while at <= #codes do
+    local name, stop = nil, nil
+    if codes[at] == 0x40 and is_wide_letter(at == 1 and before or codes[at - 1]) then
+      name, stop = read_name(codes, at + 1)
+    end
+    if name == nil then
+      at = at + 1
+    else
+      if at > start then
+        result:insert(pandoc.Str(utf8.char(table.unpack(codes, start, at - 1))))
+      end
+      result:insert(pandoc.Cite({ pandoc.Str('@' .. name) }, { pandoc.Citation(name, 'AuthorInText') }))
+      start, at = stop, stop
+    end
+  end
+  if #result == 0 then
+    return nil
+  end
+  if start <= #codes then
+    result:insert(pandoc.Str(utf8.char(table.unpack(codes, start))))
+  end
+  return result
+end
+
+-- @名前 の直前の要素のうち、文字の続きとして扱うもの（**結果**@result など）
+local text_containers = {
+  Emph = true, Strong = true, Underline = true, Strikeout = true, SmallCaps = true,
+  Superscript = true, Subscript = true, Span = true, Link = true,
+}
+
+local function last_code(inline)
+  if inline == nil or not text_containers[inline.t] then
+    return nil
+  end
+  local text = pandoc.utils.stringify(inline)
+  return text ~= '' and utf8.codepoint(text, utf8.offset(text, -1)) or nil
+end
+
+-- 「結果を@resultに示す」のように、直前が日本語の @名前 を引用（Cite）にする。
+-- Pandoc は、語の途中の @ をメールアドレスなどとみなして、引用として読まない。日本語は語の間に
+-- 空白を入れないので、日本語の直後の @ も語の途中になり、ただの文字（Str）のまま残る。
+-- 直前が半角の英数字なら、メールアドレス（a@example.com）と区別できないので、そのままにする。
+-- 文字にはエスケープ（\@）が残らないので、日本語の直後では \@名前 も引用になる。
+local function restore_references(doc)
+  return doc:walk({
+    traverse = 'topdown',
+    Link = function(link)
+      if has_class(link, 'uri') or has_class(link, 'email') then
+        return link, false -- <https://…> の文字
+      end
+    end,
+    Inlines = function(inlines)
+      local result, changed = pandoc.List({}), false
+      for i, inline in ipairs(inlines) do
+        local parts = inline.t == 'Str' and inline.text:find('@', 1, true)
+          and split_references(inline.text, last_code(inlines[i - 1]))
+        if parts then
+          result:extend(parts)
+          changed = true
+        else
+          result:insert(inline)
+        end
+      end
+      if changed then
+        return pandoc.Inlines(result)
+      end
+    end,
+  })
+end
 
 -- 名前 name の直後に、id の残りの文字（日本語）が続いているか
 local function is_prefix_name(name, id)
@@ -2135,6 +2262,7 @@ return {
       read_cover(meta)
     end,
     Pandoc = function(doc)
+      doc = restore_references(doc)
       doc = save_note_codes(mark_unsplit_tables(doc))
       collect_labels(doc)
       doc = number_equations(doc)

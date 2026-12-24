@@ -138,6 +138,20 @@ func TestCitationInText(t *testing.T) {
 	}
 }
 
+// 直前に日本語が続いていても引用になる。その引用だけでも、文献の一覧が付く。
+func TestCitationAfterJapanese(t *testing.T) {
+	html, warnings := citeHTML(t, citeFront+"詳しくは@knuth1984による。手法は@{tanaka2020}による。\n", nil, nil)
+	if warnings != "" {
+		t.Errorf("警告を出さない: %s", warnings)
+	}
+	text := plainText(html)
+	for _, want := range []string{"詳しくは[1]による。手法は[2]による。", "[1] Donald E. Knuth."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q を含むはず:\n%s", want, text)
+		}
+	}
+}
+
 // 図表・数式の参照と文献の引用を混ぜられる。名前が同じなら、図表・数式を優先して警告する。
 func TestCitationWithFigureReferences(t *testing.T) {
 	html, warnings := citeHTML(t, citeFront+
