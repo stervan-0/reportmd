@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"reportmd/internal/build"
 	"reportmd/internal/config"
@@ -377,7 +375,7 @@ func (c *CLI) build(args []string, watch bool) int {
 		}
 		if errors.Is(err, build.ErrOutputInUse) {
 			outputInUse = true
-			return c.fail(diagnostic(input, 0, "error", outputInUseMessage(output, format, watching)))
+			return c.fail(diagnostic(input, 0, "error", outputInUseMessage(output, watching)))
 		}
 		if err != nil {
 			return c.reportError(input, err)
@@ -411,40 +409,14 @@ func (c *CLI) build(args []string, watch bool) int {
 // outputInUseMessage は、出力先をほかのアプリ（PDF ビューアなど）が開いていて置き換えられない
 // （build.ErrOutputInUse）ときのメッセージ。watch なら、閉じたあとは入力ファイルを保存し直せばよい
 // （出力先は監視していないので、閉じただけでは生成し直さない）。
-// 形式の名前と、それを開くアプリの例は、出力の形式から作る（今 ErrOutputInUse を返すのは PDF だけだが、
-// ほかの形式に広げても、メッセージが合うように）。
-func outputInUseMessage(output string, format build.Format, watching bool) string {
+// ErrOutputInUse を返すのは PDF だけなので（docs/spec.md 4.6）、PDF として書く。ほかの形式に広げるときは、
+// その形式に合う文言を決める（エディタなど、ファイルを開いたままにしないアプリもある）。
+func outputInUseMessage(output string, watching bool) string {
 	retry := "閉じてからもう一度実行してください"
 	if watching {
 		retry = "閉じてから入力ファイルをもう一度保存してください"
 	}
-	name, app := formatNames(format)
-	return fmt.Sprintf("%s を上書きできません。%sをほかのアプリ（%sなど）で開いている場合は、%s", filepath.Base(output), spaceAfter(name), spaceAfter(app), retry)
-}
-
-// spaceAfter は、s が英数字で終わるなら、あとに続く日本語との間に空白を足す（「PDF を」「ビューアなど」）。
-func spaceAfter(s string) string {
-	if r, _ := utf8.DecodeLastRuneInString(s); r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
-		return s + " "
-	}
-	return s
-}
-
-// formatNames は、出力の形式の名前と、それを開くアプリの例を返す（利用者に見せるメッセージ向け）。
-// 今使うのは PDF だけ（docs/spec.md 4.6）。ほかの形式は、ErrOutputInUse を返すように広げたとき向けに残す。
-func formatNames(format build.Format) (name, app string) {
-	switch format {
-	case build.LaTeX:
-		return "LaTeX のソース", "エディタ"
-	case build.HTML:
-		return "HTML", "ブラウザ"
-	case build.Docx:
-		return "Word の文書", "Word"
-	case build.Pptx:
-		return "PowerPoint の資料", "PowerPoint"
-	default:
-		return "PDF", "PDF ビューア"
-	}
+	return fmt.Sprintf("%s を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、%s", filepath.Base(output), retry)
 }
 
 // readStdin は、標準入力の全体を読む（--stdin）。

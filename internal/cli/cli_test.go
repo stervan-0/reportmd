@@ -605,12 +605,12 @@ func TestWatchRebuildsOnChange(t *testing.T) {
 	contains(t, "HTML", string(data), "直した本文")
 }
 
-// outputInUse は、1回目だけ、出力先をほかのアプリが開いていて置き換えられない（build.ErrOutputInUse）
-// として失敗し、2回目からは生成できたとする生成の処理（Windows でなくても、CLI の分岐を確かめられるように）。
-func outputInUse() (func(build.Options) (*build.Result, error), *atomic.Int32) {
+// outputInUse は、failures 回目まで、出力先をほかのアプリが開いていて置き換えられない（build.ErrOutputInUse）
+// として失敗し、そのあとは生成できたとする生成の処理（Windows でなくても、CLI の分岐を確かめられるように）。
+func outputInUse(failures int32) (func(build.Options) (*build.Result, error), *atomic.Int32) {
 	var calls atomic.Int32
 	return func(o build.Options) (*build.Result, error) {
-		if calls.Add(1) == 1 {
+		if calls.Add(1) <= failures {
 			return nil, &build.Error{Message: "PDF を書き込めません（rename: Access is denied.）", Err: build.ErrOutputInUse}
 		}
 		return &build.Result{Output: o.Output}, nil
@@ -621,7 +621,7 @@ func TestBuildOutputInUse(t *testing.T) {
 	dir := t.TempDir()
 	input := writeFile(t, dir, "report.reportmd", "本文\n")
 	var out, errOut syncBuffer
-	runBuild, _ := outputInUse()
+	runBuild, _ := outputInUse(1)
 	c := &CLI{Stdout: &out, Stderr: &errOut, runBuild: runBuild}
 	if code := c.Run([]string{"build", input}); code != 1 {
 		t.Fatalf("1 を返す: %s", errOut.String())
@@ -630,22 +630,17 @@ func TestBuildOutputInUse(t *testing.T) {
 	contains(t, "エラー", errOut.String(), want)
 }
 
-// TestOutputInUseMessage は、上書きできないときのメッセージの形式名とアプリの例が、出力の形式に合うことを確かめる。
+// TestOutputInUseMessage は、上書きできないときのメッセージが、watch かどうかで、どうすればよいかを変えることを確かめる。
 func TestOutputInUseMessage(t *testing.T) {
 	for _, c := range []struct {
-		format   build.Format
 		watching bool
 		want     string
 	}{
-		{build.PDF, false, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてからもう一度実行してください"},
-		{build.Docx, true, "out.docx を上書きできません。Word の文書をほかのアプリ（Word など）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"},
-		{build.Pptx, false, "out.pptx を上書きできません。PowerPoint の資料をほかのアプリ（PowerPoint など）で開いている場合は、閉じてからもう一度実行してください"},
-		{build.HTML, false, "out.html を上書きできません。HTML をほかのアプリ（ブラウザなど）で開いている場合は、閉じてからもう一度実行してください"},
-		{build.LaTeX, false, "out.tex を上書きできません。LaTeX のソースをほかのアプリ（エディタなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{false, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{true, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"},
 	} {
-		output := filepath.Join("dir", "out."+map[build.Format]string{build.PDF: "pdf", build.Docx: "docx", build.Pptx: "pptx", build.HTML: "html", build.LaTeX: "tex"}[c.format])
-		if got := outputInUseMessage(output, c.format, c.watching); got != c.want {
-			t.Errorf("%s:\n%q\nwant\n%q", c.format, got, c.want)
+		if got := outputInUseMessage(filepath.Join("dir", "out.pdf"), c.watching); got != c.want {
+			t.Errorf("watching=%v:\n%q\nwant\n%q", c.watching, got, c.want)
 		}
 	}
 }
@@ -676,7 +671,7 @@ func TestWatchOutputInUse(t *testing.T) {
 	var out, errOut syncBuffer
 	stop := make(chan struct{})
 	done := make(chan int)
-	runBuild, calls := outputInUse()
+	runBuild, calls := outputInUse(2)
 	c := &CLI{Stdout: &out, Stderr: &errOut, watchStop: stop, runBuild: runBuild}
 	go func() { done <- c.Run([]string{"watch", input}) }()
 
@@ -695,17 +690,29 @@ func TestWatchOutputInUse(t *testing.T) {
 	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"
 	contains(t, "エラー", errOut.String(), want)
 
-	// 保存し直したら、生成し直す（大きさが変わるので、すぐに保存しても変更を検出できる）
+	// PDF を閉じずに保存し直したら、生成し直して、もう一度同じエラーになる
+	// （大きさが変わるので、すぐに保存しても変更を検出できる）
 	writeFile(t, dir, "report.reportmd", "保存し直した本文\n")
+	if !waitFor(func() bool { return strings.Count(errOut.String(), want) == 2 }) {
+		t.Fatalf("保存し直したら生成し直す: %s", errOut.String())
+	}
+	// そのあと保存し直さないうちは、生成し直さない（エラーを繰り返さない）
+	time.Sleep(500 * time.Millisecond) // 監視の間隔（0.2秒）の2回分より長く待つ
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("保存し直さないうちは生成し直さない: %d 回", n)
+	}
+
+	// 閉じてから保存し直したら、生成し直して書ける
+	writeFile(t, dir, "report.reportmd", "もう一度保存し直した本文\n")
 	if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
-		t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())
+		t.Fatalf("閉じてから保存し直したら書ける: %s %s", out.String(), errOut.String())
 	}
 	close(stop)
 	if code := <-done; code != 0 {
 		t.Errorf("止めたら 0 を返す")
 	}
-	if n := calls.Load(); n != 2 {
-		t.Errorf("生成は2回: %d", n)
+	if n := calls.Load(); n != 3 {
+		t.Errorf("生成は3回: %d", n)
 	}
 }
 
@@ -787,7 +794,7 @@ func TestWatchFromStdinOutputInUse(t *testing.T) {
 			var out, errOut syncBuffer
 			stop := make(chan struct{})
 			done := make(chan int)
-			inUse, calls := outputInUse()
+			inUse, calls := outputInUse(1)
 			duringErr := make(chan error, 1) // during の結果は、テストの goroutine で確かめる
 			runBuild := func(o build.Options) (*build.Result, error) {
 				if tt.during != nil && calls.Load() == 0 {
