@@ -1,7 +1,9 @@
 # Windows でテストと go vet を動かす（開いている PDF を上書きできないときの判定など、Windows だけで動くテストを含む。
-# internal/build/inuse_windows_test.go）。Go のファイルなどを変えた、main への push と pull request のたびに動く。
-# push を main に限るのは、PR のブランチで push と pull_request の両方で動いて、Windows のジョブが2組になら
-# ないようにするため（Windows のランナーは、非公開リポジトリでは Linux の2倍の時間として数えられる）。
+# internal/build/inuse_windows_test.go）。Go のファイルなどを変えたときに、main への push と、すべての
+# pull request（向き先のブランチは問わない）で動く。
+# push を main に限るのは、PR のブランチで push と pull_request の両方で動いて、
+# Windows のジョブが2組にならないようにするため（Windows のランナーは、非公開リポジトリでは
+# Linux の2倍の時間として数えられる）。
 # pull_request の paths は PR 全体の変更で判定されるので、最後の push が docs だけでも、PR の最新のコミットに
 # チェックが付く。PR を作っていないブランチでは動かないので、Windows で確かめたいときは PR を作るか、
 # Actions の画面からブランチを選んで手で動かす（workflow_dispatch。このファイルが main に入ってから使える）。
@@ -34,7 +36,7 @@ on:
 permissions:
   contents: read
 
-# 同じブランチ（PR）に続けて push したら、前の実行は止める。
+# 同じ PR に続けて push したら（手で動かしたときは、同じブランチでもう一度動かしたら）、前の実行は止める。
 # main はコミットごとに別のグループにして、どのコミットもテストする（同じグループでは、待っている実行が
 # 後から来た実行に取り消されるので、cancel-in-progress を false にするだけでは足りない）
 concurrency:
