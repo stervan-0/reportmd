@@ -1394,6 +1394,11 @@ local function is_wide_letter(code)
   return true
 end
 
+-- 欧文のアクセント付きの文字（é など）か。直前にあれば、半角の英数字と同じくメールアドレスとみなす
+local function is_latin_letter(code)
+  return code ~= nil and (code >= 0xC0 and code <= 0x24F or code >= 0x1E00 and code <= 0x1EFF)
+end
+
 local function is_name_letter(code)
   return is_wide_letter(code) or (code ~= nil and code < 0x80 and utf8.char(code):match('[%w_]') ~= nil)
 end
@@ -1430,7 +1435,8 @@ local function split_references(text, before)
   local start, at = 1, 1 -- まだ出していない文字の先頭と、調べている位置
   while at <= #codes do
     local name, stop = nil, nil
-    if codes[at] == 0x40 and is_wide_letter(at == 1 and before or codes[at - 1]) then
+    local previous = at == 1 and before or codes[at - 1]
+    if codes[at] == 0x40 and is_wide_letter(previous) and not is_latin_letter(previous) then
       name, stop = read_name(codes, at + 1)
     end
     if name == nil then
@@ -1471,9 +1477,13 @@ end
 -- 空白を入れないので、日本語の直後の @ も語の途中になり、ただの文字（Str）のまま残る。
 -- 直前が半角の英数字なら、メールアドレス（a@example.com）と区別できないので、そのままにする。
 -- 文字にはエスケープ（\@）が残らないので、日本語の直後では \@名前 も引用になる。
+-- タイトル・著者・表紙の値は、書いたとおりに出すので、本文だけを調べる。
 local function restore_references(doc)
-  return doc:walk({
+  doc.blocks = doc.blocks:walk({
     traverse = 'topdown',
+    Cite = function(cite)
+      return cite, false -- [@キー, 説明] の説明。引用の中に引用を入れると、citeproc が文章を落とす
+    end,
     Link = function(link)
       if has_class(link, 'uri') or has_class(link, 'email') then
         return link, false -- <https://…> の文字
@@ -1496,6 +1506,7 @@ local function restore_references(doc)
       end
     end,
   })
+  return doc
 end
 
 -- 名前 name の直後に、id の残りの文字（日本語）が続いているか

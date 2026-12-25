@@ -238,6 +238,8 @@ var filterCases = []filterCase{
 		has: []string{"構成は図1", "値は図1と同じ", "図は図3", "表は表1"}},
 	{name: "直前が日本語でも、コード・メールアドレス・URL は置き換えない", rmd: refDoc + "`値@sys` と、連絡先はa@sys.com、<https://example.com/図@sys>、$値@sys$\n", format: "html",
 		has: []string{"値@sys</code>", "連絡先はa@sys.com", ">https://example.com/図@sys</a>"}, count: map[string]int{`href="#sys"`: 0}},
+	{name: "直前が欧文の文字なら、メールアドレスとして置き換えない", rmd: refDoc + "josé@sys.com と é@sys\n", format: "plain", has: []string{"josé@sys.com と é@sys"}},
+	{name: "続けて書いた、直前が日本語の @名前", rmd: refDoc + "図は@{sys}@{third}と@sys@result\n", format: "plain", has: []string{"図は図1図3と図1表1"}},
 	{name: "エスケープした @ は、記号のあとなら置き換えない", rmd: refDoc + "（\\@sys）と \\@sys\n", format: "plain", has: []string{"（@sys）と @sys"}},
 	{name: "コードとメールアドレスは置き換えない", rmd: refDoc + "`@sys` と a@sys.com\n", format: "plain", has: []string{"@sys", "a@sys.com"}, hasNot: []string{"図1 と"}},
 
@@ -387,6 +389,12 @@ func TestFilterWarnings(t *testing.T) {
 	}
 	if !strings.Contains(out, "結果を@nothingに示す。値を@noneに示す。") {
 		t.Errorf("直前が日本語でも、見つからない名前は残す: %s", out)
+	}
+
+	// 著者は参照の対象にしない（書いたとおりに出す。タイトルは TestCitationKeyInTitle）
+	out, stderr = pandoc(t, "---\nauthor: 山田@東京大学\n---\n\n"+refDoc, "html", map[string]any{"source": "a.rmd"}, "-s")
+	if strings.Contains(stderr, "参照先") || !strings.Contains(out, `content="山田@東京大学"`) {
+		t.Errorf("著者の、直前が日本語の @ は変えず、警告もしない: %s\n%s", stderr, out)
 	}
 
 	_, stderr = pandoc(t, eqDoc, "latex", map[string]any{"source": "a.rmd", "equation_numbering": false})

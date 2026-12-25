@@ -152,6 +152,31 @@ func TestCitationAfterJapanese(t *testing.T) {
 	}
 }
 
+// [@キー, 説明] の説明の中の @ は、直前が日本語でも引用にしない（引用の中に引用があると、文章が消える）。
+func TestCitationNoteWithAt(t *testing.T) {
+	html, _ := citeHTML(t, citeFront+"甲[@knuth1984, 詳細は@tanaka2020参照]、乙[詳細は@tanaka2020参照 @knuth1984]。\n", nil, nil)
+	text := plainText(html)
+	for _, want := range []string{"甲[1, 詳細は@tanaka2020参照]、乙[詳細は@tanaka2020参照 1]。", "[1] Donald E. Knuth."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q を含むはず:\n%s", want, text)
+		}
+	}
+}
+
+// タイトルは参照の対象にしない。文献のキーがあるだけでは、文献の一覧を付けない。
+func TestCitationKeyInTitle(t *testing.T) {
+	tex, warnings, err := citeOutput(t, "---\ntitle: 報告@knuth1984について\nbibliography: refs.bib\n---\n\n本文。\n", nil, nil, LaTeX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings != "" || strings.Contains(tex, "{参考文献}") {
+		t.Errorf("文献の一覧も警告も出さない: %s\n%s", warnings, tex)
+	}
+	if !strings.Contains(tex, "pdftitle={報告@knuth1984について}") {
+		t.Errorf("タイトルは書いたとおりに出す:\n%s", tex)
+	}
+}
+
 // 図表・数式の参照と文献の引用を混ぜられる。名前が同じなら、図表・数式を優先して警告する。
 func TestCitationWithFigureReferences(t *testing.T) {
 	html, warnings := citeHTML(t, citeFront+
