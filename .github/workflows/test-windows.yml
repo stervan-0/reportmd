@@ -1,14 +1,17 @@
 # Windows でテストと go vet を動かす（開いている PDF を上書きできないときの判定など、Windows だけで動くテストを含む。
-# internal/build/inuse_windows_test.go）。Go のファイルなどを変えた push と pull request のたびに動く
-# （このリポジトリのブランチの PR では、push と pull_request の両方で動く。pull_request の paths は PR 全体の
-# 変更で判定されるので、最後の push が docs だけでも、PR の最新のコミットにチェックが付く）。
+# internal/build/inuse_windows_test.go）。Go のファイルなどを変えた、main への push と pull request のたびに動く。
+# push を main に限るのは、PR のブランチで push と pull_request の両方で動いて、Windows のジョブが2組になら
+# ないようにするため（Windows のランナーは、非公開リポジトリでは Linux の2倍の時間として数えられる）。
+# pull_request の paths は PR 全体の変更で判定されるので、最後の push が docs だけでも、PR の最新のコミットに
+# チェックが付く。PR を作っていないブランチでは動かないので、Windows で確かめたいときは PR を作るか、
+# Actions の画面からブランチを選んで手で動かす（workflow_dispatch。このファイルが main に入ってから使える）。
 # リリースのときは release.yml の test-windows ジョブが、同じテストを配る版の Go で動かす。
 # Pandoc・XeLaTeX は入れない（それらを使うテストは、ないので飛ばされる）。
 name: test-windows
 
 on:
   push:
-    branches: ["**"]
+    branches: ["main"]
     # pull_request の paths と同じにする（YAML のアンカーは、古いワークフローのチェックツールが読めないので使わない）
     paths:
       - "**.go"
@@ -26,6 +29,7 @@ on:
       - "internal/**"
       - ".github/workflows/test-windows.yml"
       - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
