@@ -12,7 +12,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /reportmd .
 
 # 2. 実行に使うイメージ（開発環境と同じ Ubuntu 24.04 の Pandoc・TeX Live を使う）
-#    Pandoc のテンプレートが任意で読む upquote・xurl を含む texlive-latex-extra は、texlive-xetex の依存で入る。
+#    Pandoc のテンプレートが任意で読む upquote・xurl、長い表に使う xltabular を含む texlive-latex-extra は、texlive-xetex の依存で入る。
 FROM ubuntu:24.04
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
