@@ -10,8 +10,11 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"reportmd/internal/build"
 )
 
 // syncBuffer は、監視中のゴルーチンからも安全に書き込めるバッファ。
@@ -600,6 +603,260 @@ func TestWatchRebuildsOnChange(t *testing.T) {
 	}
 	data, _ := os.ReadFile(output)
 	contains(t, "HTML", string(data), "直した本文")
+}
+
+// outputInUse は、failures 回目まで、出力先をほかのアプリが開いていて置き換えられない（build.ErrOutputInUse）
+// として失敗し、そのあとは生成できたとする生成の処理（Windows でなくても、CLI の分岐を確かめられるように）。
+func outputInUse(failures int32) (func(build.Options) (*build.Result, error), *atomic.Int32) {
+	var calls atomic.Int32
+	return func(o build.Options) (*build.Result, error) {
+		if calls.Add(1) <= failures {
+			return nil, &build.Error{Message: "PDF を書き込めません（rename: Access is denied.）", Err: build.ErrOutputInUse}
+		}
+		return &build.Result{Output: o.Output}, nil
+	}, &calls
+}
+
+func TestBuildOutputInUse(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	var out, errOut syncBuffer
+	runBuild, _ := outputInUse(1)
+	c := &CLI{Stdout: &out, Stderr: &errOut, runBuild: runBuild}
+	if code := c.Run([]string{"build", input}); code != 1 {
+		t.Fatalf("1 を返す: %s", errOut.String())
+	}
+	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてからもう一度実行してください"
+	contains(t, "エラー", errOut.String(), want)
+}
+
+// TestOutputInUseMessage は、上書きできないときのメッセージが、watch かどうかで、どうすればよいかを変えることを確かめる。
+func TestOutputInUseMessage(t *testing.T) {
+	for _, c := range []struct {
+		watching bool
+		want     string
+	}{
+		{false, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてからもう一度実行してください"},
+		{true, "out.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"},
+	} {
+		if got := outputInUseMessage(filepath.Join("dir", "out.pdf"), c.watching); got != c.want {
+			t.Errorf("watching=%v:\n%q\nwant\n%q", c.watching, got, c.want)
+		}
+	}
+}
+
+// TestBuildOutputInUseKeepTemp は、--keep-temp で一時ファイルを残したときは、閉じるように知らせるときも、
+// 残した場所を示すことを確かめる。
+func TestBuildOutputInUseKeepTemp(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	kept := filepath.Join(dir, "kept")
+	var out, errOut syncBuffer
+	c := &CLI{Stdout: &out, Stderr: &errOut, runBuild: func(o build.Options) (*build.Result, error) {
+		if !o.KeepTemp {
+			t.Error("--keep-temp を渡す")
+		}
+		return &build.Result{TempDir: kept}, &build.Error{Message: "PDF を書き込めません（rename: Access is denied.）", Err: build.ErrOutputInUse}
+	}}
+	if code := c.Run([]string{"build", input, "--keep-temp"}); code != 1 {
+		t.Fatalf("1 を返す: %s", errOut.String())
+	}
+	contains(t, "エラー", errOut.String(), "閉じてからもう一度実行してください")
+	contains(t, "一時ファイル", errOut.String(), "一時ファイルを残しました: "+kept)
+}
+
+func TestWatchOutputInUse(t *testing.T) {
+	dir := t.TempDir()
+	input := writeFile(t, dir, "report.reportmd", "本文\n")
+	var out, errOut syncBuffer
+	stop := make(chan struct{})
+	done := make(chan int)
+	runBuild, calls := outputInUse(2)
+	c := &CLI{Stdout: &out, Stderr: &errOut, watchStop: stop, runBuild: runBuild}
+	go func() { done <- c.Run([]string{"watch", input}) }()
+
+	waitFor := func(cond func() bool) bool {
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if cond() {
+				return true
+			}
+		}
+		return false
+	}
+	// 閉じてから入力ファイルを保存し直すように知らせて、監視を続ける
+	if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
+		t.Fatalf("監視を始める: %s", errOut.String())
+	}
+	want := "report.reportmd: error: report.pdf を上書きできません。PDF をほかのアプリ（PDF ビューアなど）で開いている場合は、閉じてから入力ファイルをもう一度保存してください"
+	contains(t, "エラー", errOut.String(), want)
+
+	// PDF を閉じずに保存し直したら、生成し直して、もう一度同じエラーになる
+	// （大きさが変わるので、すぐに保存しても変更を検出できる）
+	writeFile(t, dir, "report.reportmd", "保存し直した本文\n")
+	if !waitFor(func() bool { return strings.Count(errOut.String(), want) == 2 }) {
+		t.Fatalf("保存し直したら生成し直す: %s", errOut.String())
+	}
+	// そのあと保存し直さないうちは、生成し直さない（エラーを繰り返さない）
+	time.Sleep(500 * time.Millisecond) // 監視の間隔（0.2秒）の2回分より長く待つ
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("保存し直さないうちは生成し直さない: %d 回", n)
+	}
+
+	// 閉じてから保存し直したら、生成し直して書ける
+	writeFile(t, dir, "report.reportmd", "もう一度保存し直した本文\n")
+	if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
+		t.Fatalf("閉じてから保存し直したら書ける: %s %s", out.String(), errOut.String())
+	}
+	close(stop)
+	if code := <-done; code != 0 {
+		t.Errorf("止めたら 0 を返す")
+	}
+	if n := calls.Load(); n != 3 {
+		t.Errorf("生成は3回: %d", n)
+	}
+}
+
+// --stdin でも、出力先を置き換えられなかったあとは、内容が同じままでも、入力ファイルを保存し直したら生成し直す
+// （VS Code の拡張機能は watch --stdin を使うので、エラーで知らせたとおりに保存し直せば作り直せるように）。
+func TestWatchFromStdinOutputInUse(t *testing.T) {
+	const text = "本文\n"
+	at := time.Now()
+	// touch は、内容も大きさも同じまま、更新時刻だけを進める（書き込みの途中の空のファイルを読まないように）
+	touch := func(input string) error {
+		at = at.Add(time.Hour)
+		return os.Chtimes(input, at, at)
+	}
+	resave := func(t *testing.T, input string, w io.Writer) {
+		t.Helper()
+		if err := touch(input); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprint(w, "-\n") // 保存したら、拡張機能は「-」を送る
+	}
+	tests := []struct {
+		name   string
+		first  string                                        // 最初に送るメッセージ
+		during func(input string) error                      // 1回目の生成（失敗する）の途中で行うこと（生成の goroutine で動く）
+		resave func(t *testing.T, input string, w io.Writer) // 知らせを見て、保存し直す
+	}{
+		{
+			name:   "ファイルの内容",
+			first:  "-\n",
+			resave: resave,
+		},
+		{
+			// 「-」を送らないエディタで保存したときも、更新時刻で分かる
+			name:  "「-」が届かない",
+			first: "-\n",
+			resave: func(t *testing.T, input string, w io.Writer) {
+				if err := touch(input); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			// 編集中の内容で失敗して、その内容を保存する（拡張機能でのふつうの流れ）
+			name:  "編集中の内容",
+			first: fmt.Sprintf("%d\n%s", len("編集中の本文\n"), "編集中の本文\n"),
+			resave: func(t *testing.T, input string, w io.Writer) {
+				tmp := filepath.Join(filepath.Dir(input), ".report.tmp") // 監視しない名前に書いてから置き換える
+				if err := os.WriteFile(tmp, []byte("編集中の本文\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(tmp, input); err != nil {
+					t.Fatal(err)
+				}
+				resave(t, input, w)
+			},
+		},
+		{
+			// 更新時刻の分解能が粗く、保存し直しても更新時刻が変わらないときも、「-」で分かる
+			name:  "更新時刻が変わらない",
+			first: "-\n",
+			resave: func(t *testing.T, input string, w io.Writer) {
+				fmt.Fprint(w, "-\n")
+			},
+		},
+		{
+			// 知らせを出す前の保存（自動保存など）では、生成し直さない
+			// （生成し直しても、PDF を開いているアプリをまだ閉じていないので、同じエラーを繰り返すだけになる）
+			name:   "生成の途中の保存",
+			first:  "-\n",
+			during: touch,
+			resave: resave,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := writeFile(t, dir, "report.reportmd", text)
+			r, w := io.Pipe()
+			var out, errOut syncBuffer
+			stop := make(chan struct{})
+			done := make(chan int)
+			inUse, calls := outputInUse(1)
+			duringErr := make(chan error, 1) // during の結果は、テストの goroutine で確かめる
+			runBuild := func(o build.Options) (*build.Result, error) {
+				if tt.during != nil && calls.Load() == 0 {
+					duringErr <- tt.during(input)
+				}
+				return inUse(o)
+			}
+			c := &CLI{Stdout: &out, Stderr: &errOut, Stdin: r, watchStop: stop, runBuild: runBuild}
+			go func() { done <- c.Run([]string{"watch", input, "--stdin"}) }()
+			// finish は、監視を止めて、終わるのを待つ。途中で失敗しても、監視（と during）を次のサブテストまで
+			// 残さないように、後始末でも呼ぶ（標準入力も閉じて、最初のメッセージを待っていても終わるようにする）。
+			var finishOnce sync.Once
+			var code int
+			finish := func() int {
+				finishOnce.Do(func() {
+					close(stop)
+					w.Close()
+					code = <-done
+				})
+				return code
+			}
+			t.Cleanup(func() { finish() })
+
+			waitFor := func(cond func() bool) bool {
+				for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+					if cond() {
+						return true
+					}
+				}
+				return false
+			}
+
+			fmt.Fprint(w, tt.first)
+			if !waitFor(func() bool { return strings.Contains(errOut.String(), "変更を監視しています") }) {
+				t.Fatalf("監視を始める: %s", errOut.String())
+			}
+			contains(t, "エラー", errOut.String(), "閉じてから入力ファイルをもう一度保存してください")
+			if tt.during != nil {
+				if err := <-duringErr; err != nil {
+					t.Fatal(err)
+				}
+			}
+			time.Sleep(500 * time.Millisecond) // 監視の間隔（0.2秒）の2回分より長く待つ
+			if n := calls.Load(); n != 1 {
+				t.Fatalf("保存し直すまでは生成し直さない（%d 回）", n)
+			}
+
+			tt.resave(t, input, w)
+			if !waitFor(func() bool { return strings.Contains(out.String(), "を出力しました") }) {
+				t.Fatalf("保存し直したら生成し直す: %s %s", out.String(), errOut.String())
+			}
+			// 生成できたあとは、これまでどおり、内容が同じなら保存しただけでは生成し直さない
+			tt.resave(t, input, w)
+			time.Sleep(500 * time.Millisecond) // 監視の間隔（0.2秒）の2回分より長く待つ
+			if finish() != 0 {
+				t.Errorf("止めたら 0 を返す")
+			}
+			if n := calls.Load(); n != 2 {
+				t.Errorf("生成は2回: %d", n)
+			}
+		})
+	}
 }
 
 // --- --stdin --------------------------------------------------------------

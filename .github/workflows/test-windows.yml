@@ -1,0 +1,109 @@
+# Windows でテストと go vet を動かす（開いている PDF を上書きできないときの判定など、Windows だけで動くテストを含む。
+# internal/build/inuse_windows_test.go）。Go のファイルなどを変えたときに、main への push と、すべての
+# pull request（向き先のブランチは問わない）で動く。
+# push を main に限るのは、PR のブランチで push と pull_request の両方で動いて、
+# Windows のジョブが2組にならないようにするため（Windows のランナーは、非公開リポジトリでは
+# Linux の2倍の時間として数えられる）。
+# pull_request の paths は PR 全体の変更で判定されるので、最後の push が docs だけでも、PR の最新のコミットに
+# チェックが付く。PR を作っていないブランチでは動かないので、Windows で確かめたいときは PR を作るか、
+# Actions の画面からブランチを選んで手で動かす（workflow_dispatch。このファイルが main に入ってから使える）。
+# リリースのときは release.yml の test-windows ジョブが、同じテストを配る版の Go で動かす。
+# Pandoc・XeLaTeX は入れない（それらを使うテストは、ないので飛ばされる）。
+name: test-windows
+
+on:
+  push:
+    branches: ["main"]
+    # pull_request の paths と同じにする（YAML のアンカーは、古いワークフローのチェックツールが読めないので使わない）
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      # go:embed で埋め込むファイル（filter.lua・テンプレート・既定の設定など）
+      - "internal/**"
+      - ".github/workflows/test-windows.yml"
+      - ".github/workflows/release.yml"
+  pull_request:
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/**"
+      - ".github/workflows/test-windows.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ PR に続けて push したら（手で動かしたときは、同じブランチでもう一度動かしたら）、前の実行は止める。
+# main はコミットごとに別のグループにして、どのコミットもテストする（同じグループでは、待っている実行が
+# 後から来た実行に取り消されるので、cancel-in-progress を false にするだけでは足りない）
+concurrency:
+  group: test-windows-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # 試す Go の版を決める: go.mod の版（使える最も古い版）と、配る実行ファイルを作る版
+  # （release.yml の RELEASE_GO_VERSION）。版を2か所に書かないように、ファイルから読む。
+  # go.mod の版は 1.22.2 のような3つ組に限る（go 1.22 のような2つ組だと、setup-go がその系列の
+  # 最新版を入れてしまい、最も古い版を試せない）。
+  # go.mod に toolchain 行を足すと、go コマンドがその版に切り替わり、go.mod の版で試せなくなることがある
+  # （足すときは、GOTOOLCHAIN=local にするなど、ここも見直す）
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.versions.outputs.go }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Go の版を読む
+        id: versions
+        shell: bash
+        run: |
+          gomod=$(sed -n 's/^go \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' go.mod)
+          release=$(sed -n 's/^  RELEASE_GO_VERSION: "\([0-9.]*\)"$/\1/p' .github/workflows/release.yml)
+          # 読めなければ、直すファイルがわかるように、ファイルごとに別のメッセージで止まる
+          if [ -z "$gomod" ]; then
+            echo "::error file=go.mod::go.mod の go 行を読めません。go 1.22.2 のように、3つ組の版だけを書いてください（行末のコメント・空白、CRLF の改行も読めません）"
+            exit 1
+          fi
+          if [ -z "$release" ]; then
+            echo "::error file=.github/workflows/release.yml::release.yml の RELEASE_GO_VERSION を読めません。env に、行頭に空白2つ、値を引用符で囲み、行末にコメントを付けない形（  RELEASE_GO_VERSION: \"1.27.4\"）で書いてください"
+            exit 1
+          fi
+          if [ "$gomod" = "$release" ]; then
+            go="[\"$gomod\"]"
+          else
+            go="[\"$gomod\",\"$release\"]"
+          fi
+          echo "試す Go の版: $go"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+  test-windows:
+    needs: versions
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ${{ fromJSON(needs.versions.outputs.go) }}
+    name: test-windows (Go ${{ matrix.go }})
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ matrix.go }}
+
+      # pwsh では、途中のコマンドの失敗を見逃すことがあるので、bash で動かす（-e で止まる）
+      - name: go vet
+        shell: bash
+        run: go vet ./...
+
+      - name: テスト
+        shell: bash
+        run: go test ./...
