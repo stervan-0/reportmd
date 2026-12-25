@@ -1403,6 +1403,9 @@ local function is_name_letter(code)
   return is_wide_letter(code) or (code ~= nil and code < 0x80 and utf8.char(code):match('[%w_]') ~= nil)
 end
 
+-- Pandoc（smart）が、文字の中の -- などを変えた記号と、もとの書き方。@{名前} の名前では、もとに戻す
+local smart_symbols = { ['–'] = '--', ['—'] = '---', ['…'] = '...' }
+
 -- 文字番号の並び codes の at 番目から始まる名前（@ の後ろ）を読み、名前と、その次の位置を返す。
 -- なければ nil。Pandoc と同じく、記号は、間に1つだけ挟まるもの（fig:a.b）を名前に含める。
 local function read_name(codes, at)
@@ -1414,7 +1417,8 @@ local function read_name(codes, at)
     if codes[close] ~= 0x7D or close == at + 1 then
       return nil
     end
-    return utf8.char(table.unpack(codes, at + 1, close - 1)), close + 1
+    local name = utf8.char(table.unpack(codes, at + 1, close - 1)):gsub(utf8.charpattern, smart_symbols)
+    return name, close + 1
   end
   local stop = at
   while is_name_letter(codes[stop]) or (stop > at and codes[stop] ~= nil and codes[stop] < 0x80

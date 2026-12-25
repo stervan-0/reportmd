@@ -167,6 +167,7 @@ test('色分け', { skip: vscodeExtensions ? false : 'VS Code が見つからな
       '$$ {-}',
       'で表される。mail@example.com',
       '結果を@resultに示す。連絡先はmail@example.com',
+      'josé@example.com',
     ].join('\n');
     const lines = tokenize(source);
     hasScope(lines, 0, 'E = mc', 'markup.math.inline.reportmd');
@@ -183,6 +184,7 @@ test('色分け', { skip: vscodeExtensions ? false : 'VS Code が見つからな
     lacksScope(lines, 10, '@example', 'variable.other.reference.reportmd');
     hasScope(lines, 11, '@result', 'variable.other.reference.reportmd'); // 直前が日本語
     lacksScope(lines, 11, '@example', 'variable.other.reference.reportmd');
+    lacksScope(lines, 12, '@example', 'variable.other.reference.reportmd'); // 直前が欧文の文字
   });
 
   await t.test('コードブロック・フロントマターの中は色分けしない', () => {

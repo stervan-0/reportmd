@@ -108,7 +108,7 @@
     },
     "reference": {
       "comment": "@名前（図表・数式の参照）。前後に日本語が続いてもよい（\\w は日本語にも一致するので使わない）",
-      "match": "(?<![A-Za-z0-9_@.])(@)([A-Za-z0-9_](?:[A-Za-z0-9_:.\\-]*[A-Za-z0-9_])?)",
+      "match": "(?<![A-Za-z0-9_@.À-ÖØ-öø-ɏḀ-ỿ])(@)([A-Za-z0-9_](?:[A-Za-z0-9_:.\\-]*[A-Za-z0-9_])?)",
       "name": "variable.other.reference.reportmd",
       "captures": { "1": { "name": "punctuation.definition.reference.reportmd" } }
     },
