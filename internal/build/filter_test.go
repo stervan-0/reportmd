@@ -227,6 +227,21 @@ var filterCases = []filterCase{
 	{name: "直後の日本語", rmd: refDoc + "@sysに示すように、@resultの値は\n", format: "plain", has: []string{"図1に示すように、表1の値は"}},
 	{name: "@{名前}", rmd: refDoc + "@{result}に示す。\n", format: "plain", has: []string{"表1に示す。"}},
 	{name: "[@a; @b]", rmd: refDoc + "[@sys; @result] を参照。\n", format: "plain", has: []string{"図1、表1 を参照。"}},
+	{name: "直前が日本語の @名前・@{名前}", rmd: refDoc + "結果を@{result}に示す。結果を@resultに示す。構成は@sys、@thirdと@{sys}。\n", format: "plain",
+		has: []string{"結果を表1に示す。結果を表1に示す。構成は図1、図3と図1。"}},
+	{name: "直前が日本語で、名前のあとが半角の記号", rmd: refDoc + "構成は@sys. 結果は@result, 次は@third)\n", format: "plain", has: []string{"構成は図1. 結果は表1, 次は図3)"}},
+	{name: "直前が日本語の、日本語の名前", rmd: "![f:構成](a.png){#全体図}\n\n構成を@全体図に示す。構成を@{全体図}に示す。\n", format: "plain", has: []string{"構成を図1に示す。構成を図1に示す。"}},
+	{name: "直前が太字などの日本語の @名前", rmd: refDoc + "**結果**@resultと*構成*@{sys}に示す。**構成は@sys**\n", format: "html",
+		has: []string{`<strong>結果</strong><a href="#result">表1</a>と<em>構成</em><a href="#sys">図1</a>に示す。<strong>構成は<a href="#sys">図1</a></strong>`}},
+	{name: "直前が日本語の参照もリンク", rmd: refDoc + "結果を@sysに示す\n", format: "latex", has: []string{`結果を\protect\hyperlink{sys}{図1}に示す`}},
+	{name: "見出し・表・キャプションの中の、直前が日本語の @名前", rmd: refDoc + "# 構成は@sys\n\n![t:値は@sysと同じ]\n| 図は@third | b |\n|---|---|\n| 表は@{result} | 2 |\n", format: "plain",
+		has: []string{"構成は図1", "値は図1と同じ", "図は図3", "表は表1"}},
+	{name: "直前が日本語でも、コード・メールアドレス・URL は置き換えない", rmd: refDoc + "`値@sys` と、連絡先はa@sys.com、<https://example.com/図@sys>、$値@sys$\n", format: "html",
+		has: []string{"値@sys</code>", "連絡先はa@sys.com", ">https://example.com/図@sys</a>"}, count: map[string]int{`href="#sys"`: 0}},
+	{name: "直前が欧文の文字なら、メールアドレスとして置き換えない", rmd: refDoc + "josé@sys.com と é@sys\n", format: "plain", has: []string{"josé@sys.com と é@sys"}},
+	{name: "直前が日本語の @{名前} の、-- や ... のある名前", rmd: "![f:甲](a.png){#fig--a}\n\n![f:乙](a.png){#b---c}\n\n![f:丙](a.png){#d...e}\n\n甲は@{fig--a}、乙は@{b---c}、丙は@{d...e}に。\n", format: "plain", has: []string{"甲は図1、乙は図2、丙は図3に。"}},
+	{name: "続けて書いた、直前が日本語の @名前", rmd: refDoc + "図は@{sys}@{third}と@sys@result\n", format: "plain", has: []string{"図は図1図3と図1表1"}},
+	{name: "エスケープした @ は、記号のあとなら置き換えない", rmd: refDoc + "（\\@sys）と \\@sys\n", format: "plain", has: []string{"（@sys）と @sys"}},
 	{name: "コードとメールアドレスは置き換えない", rmd: refDoc + "`@sys` と a@sys.com\n", format: "plain", has: []string{"@sys", "a@sys.com"}, hasNot: []string{"図1 と"}},
 
 	// 参照のリンク（PDF 内で、クリックすると参照先へ移動する）
@@ -365,6 +380,22 @@ func TestFilterWarnings(t *testing.T) {
 	out, stderr = pandoc(t, refDoc+"@nothing を参照。\n", "plain", map[string]any{"source": "a.rmd"})
 	if !strings.Contains(stderr, "a.rmd: warning: 参照先の図表・数式が見つかりません: @nothing") || !strings.Contains(out, "@nothing を参照。") {
 		t.Errorf("見つからない名前は警告して残す: %s", stderr)
+	}
+
+	out, stderr = pandoc(t, refDoc+"結果を@nothingに示す。値を@{none}に示す。\n", "plain", map[string]any{"source": "a.rmd"})
+	for _, name := range []string{"@nothing", "@none"} {
+		if !strings.Contains(stderr, "a.rmd: warning: 参照先の図表・数式が見つかりません: "+name) {
+			t.Errorf("直前が日本語でも、見つからない名前 %s は警告する: %s", name, stderr)
+		}
+	}
+	if !strings.Contains(out, "結果を@nothingに示す。値を@noneに示す。") {
+		t.Errorf("直前が日本語でも、見つからない名前は残す: %s", out)
+	}
+
+	// 著者は参照の対象にしない（書いたとおりに出す。タイトルは TestCitationKeyInTitle）
+	out, stderr = pandoc(t, "---\nauthor: 山田@東京大学\n---\n\n"+refDoc, "html", map[string]any{"source": "a.rmd"}, "-s")
+	if strings.Contains(stderr, "参照先") || !strings.Contains(out, `content="山田@東京大学"`) {
+		t.Errorf("著者の、直前が日本語の @ は変えず、警告もしない: %s\n%s", stderr, out)
 	}
 
 	_, stderr = pandoc(t, eqDoc, "latex", map[string]any{"source": "a.rmd", "equation_numbering": false})
