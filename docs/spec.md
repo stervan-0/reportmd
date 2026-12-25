@@ -102,6 +102,11 @@ reportmd/
 │       ├── reportmd.csl
 │       └── testdata/
 ├── docs/
+│   ├── install.md
+│   ├── docker.md
+│   ├── syntax.md
+│   ├── settings.md
+│   ├── development.md
 │   └── spec.md
 ├── examples/
 │   ├── report.reportmd

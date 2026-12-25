@@ -3,7 +3,7 @@
 #   docker build -t reportmd .
 #   docker run --rm -it -v "$PWD:/work" reportmd build report.reportmd
 #
-# 使い方の詳細は README の「Docker で使う」を参照。
+# 使い方の詳細は docs/docker.md を参照。
 
 # 1. reportmd をビルドする（依存するモジュールはないので、go.sum はない）
 FROM golang:1.24 AS build

@@ -18,7 +18,7 @@ reportmd（Markdown で大学のレポートを書いて PDF にするツール�
 
 ## 必要なもの
 
-- reportmd 本体（`make install` で入れたもの）。拡張機能は `reportmd` コマンドを呼び出します。
+- reportmd 本体（[Releases](https://github.com/stervan-0/reportmd/releases) の実行ファイルか、`make install` で入れたもの）。拡張機能は `reportmd` コマンドを呼び出します。
   - または、Docker と reportmd のイメージ（下の「Docker で使う」）。reportmd・Pandoc・XeLaTeX を入れなくても使えます。
 - WSL のフォルダを使う場合は、次のどちらでも動きます。
   - **WSL に接続した VS Code**（左下が「WSL: Ubuntu」の状態。おすすめ）：拡張機能は WSL の中で動きます。
@@ -32,7 +32,11 @@ make vscode         # リポジトリの最上位で実行する。vscode/report
 
 `make vscode` は、`.vsix` を作る vsce を含む依存パッケージをロックファイルのとおりに取り込み（依存パッケージのインストールスクリプトは動かしません）、pdf.js をコピーしてから `npm run package` を実行します。GitHub の [Releases](https://github.com/stervan-0/reportmd/releases) に、できあがった `.vsix` も置いています。
 
-Node.js がなく Docker がある場合は、リポジトリの最上位で `make vscode-docker` を実行すると、Node.js のイメージの中で同じ `.vsix` を作れます（`make` のない PowerShell での打ち方は、最上位の README を参照）。
+Node.js がなく Docker がある場合は、リポジトリの最上位で `make vscode-docker` を実行すると、Node.js のイメージの中で同じ `.vsix` を作れます。`make` のない PowerShell では、リポジトリのフォルダで次を実行します。
+
+```powershell
+docker run --rm -v "$($PWD.ProviderPath)\vscode:/out" node:22 sh /out/scripts/package-in-docker.sh
+```
 
 VS Code の拡張機能ビューの「…」メニュー →「VSIX からのインストール...」で、できた `.vsix` を選びます。WSL に接続した VS Code で行うと、WSL の側に入ります。
 
@@ -66,7 +70,7 @@ VS Code の拡張機能ビューの「…」メニュー →「VSIX からのイ
 
 reportmd・Pandoc・XeLaTeX を入れずに、Docker のイメージの中の reportmd を使えます。
 
-1. reportmd のリポジトリのフォルダで `docker build -t reportmd .` を実行して、イメージを作ります（最上位の README の「Docker で使う」）。
+1. reportmd のリポジトリのフォルダで `docker build -t reportmd .` を実行して、イメージを作ります（[Docker で使う](https://github.com/stervan-0/reportmd/blob/main/docs/docker.md)）。
 2. VS Code のユーザーの設定（`settings.json`）に次を書きます。
 
    ```json
@@ -84,7 +88,7 @@ reportmd・Pandoc・XeLaTeX を入れずに、Docker のイメージの中の re
 - `reportmd.openPdf` が `external` のときは、コンテナの中からは PDF ビューアを開けないので、拡張機能が PDF を開きます。
 - 監視中に `reportmd.docker.enabled`・`reportmd.docker.image` を変えたときは、監視を止めて始め直すと、新しい設定で動きます。
 - 保存のたびの誤りの検査（`reportmd.checkOnSave`）も、毎回コンテナを起動します。コンテナを起動するぶん、ふつうに入れたときより結果が出るまで少し長くかかります。
-- 使えるフォントは、イメージに入っているものだけです（最上位の README の「Docker で使う」の注意）。
+- 使えるフォントは、イメージに入っているものだけです（[Docker で使う](https://github.com/stervan-0/reportmd/blob/main/docs/docker.md)の注意）。
 - `docker` は PATH から探します。macOS で見つからないときは、Docker Desktop と Homebrew の場所も探します。
 - Windows で `\\wsl.localhost\...` のフォルダを開いている場合は、WSL の中の `docker` を使います（Docker Desktop の「WSL integration」を有効にしておきます）。WSL に接続した VS Code では、WSL の中で動くので、Linux と同じです。
 
