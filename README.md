@@ -42,12 +42,12 @@ Go で書いた1つの実行ファイルで動きます（Ruby などの実行�
   docker build -t reportmd .
   ```
 
-  あとは、レポートを置くフォルダで実行します（Linux・macOS・WSL の例）。
+  あとは、レポートを置くフォルダで実行します（Linux・macOS・WSL の例）。`init` で雛形を作り、`build` で `report.pdf` を作ります。
 
   ```bash
   mkdir -p ~/myreport && cd ~/myreport
-  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd init                    # 雛形を作る
-  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd build report.reportmd   # report.pdf を作る
+  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd init
+  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd build report.reportmd
   ```
 
   PowerShell での打ち方や、`reportmd` という名前で呼べるようにする方法は [Docker で使う](docs/docker.md)にあります。下の「使い方」の `reportmd` は、この方法で名前を付けてから使えます。
@@ -66,22 +66,22 @@ reportmd
 
 文書の拡張子は `.reportmd` です。0.1.0 の `.rmd` もそのまま使えます（`.rmd` は R Markdown と同じ拡張子なので、0.11.0 で変えました）。
 
-個別のコマンドも使えます。
+個別のコマンドも使えます（意味は下の表のとおり）。
 
 ```bash
-reportmd init myreport            # 雛形を作る
-reportmd report.reportmd               # report.pdf を1回だけ出力（build は省略できる）
-reportmd watch report.reportmd         # 保存するたびに PDF を作り直す
-reportmd check report.reportmd         # PDF を作らずに、誤りだけを調べる（速い）
+reportmd init myreport
+reportmd report.reportmd
+reportmd watch report.reportmd
+reportmd check report.reportmd
 reportmd build report.reportmd -o out.pdf -c setting.json
-reportmd build report.reportmd -o report.tex   # LaTeX のソース（.html .docx .pptx も可）
+reportmd build report.reportmd -o report.tex
 ```
 
 | コマンド | 説明 |
 | --- | --- |
-| `build` | PDF を生成する（`-o` の拡張子で `.tex` `.html` `.docx` `.pptx` も出力できる） |
+| `build` | PDF を1回だけ生成する（`build` は省略できる。`-o` の拡張子で `.tex` `.html` `.docx` `.pptx` も出力できる） |
 | `watch` | ファイルの変更を監視し、保存のたびに生成し直す（`build -w` と同じ） |
-| `check` | PDF を作らずに、構文・設定・参照（`@名前`）の誤りを調べる |
+| `check` | PDF を作らずに、構文・設定・参照（`@名前`）の誤りを調べる（速い） |
 | `init` | 新しいレポートの雛形を作る（`--force` で上書き） |
 | `fonts` | 設定に書ける日本語フォントの名前を表示する（`--all` ですべて） |
 | `doctor` | Pandoc・XeLaTeX・LaTeX パッケージ・フォントが揃っているか調べる |

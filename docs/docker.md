@@ -12,20 +12,23 @@ docker build -t reportmd .
 
 あとは、レポートのフォルダで `reportmd` の代わりに `docker run …` と打ちます。そのフォルダをコンテナの中の `/work` に見せて、reportmd を動かします。イメージ名 `reportmd` のあとに書いたものが、そのまま reportmd のコマンドになります。
 
+Linux・macOS・WSL では、次のように打ちます（`-u` は、できたファイルを自分の持ち物にするためです）。
+
 ```bash
-# Linux・macOS・WSL（-u は、できたファイルを自分の持ち物にするため）
 docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd build report.reportmd
 ```
 
+Windows の PowerShell では、次のように打ちます。
+
 ```powershell
-# Windows の PowerShell
 docker run --rm -it -v "$($PWD.ProviderPath):/work" reportmd build report.reportmd
 ```
 
-毎回打つのは長いので、`reportmd` という名前で呼べるようにしておくと、ふつうに入れたときと同じように使えます。bash の関数は、端末から打ったときだけ `-t` を付けるので、`reportmd build --stdin < a.reportmd` のようなリダイレクトや、スクリプトからの呼び出しもそのまま使えます（`-t` を付けると、入力が端末でないときに失敗し、エラー出力も標準出力にまとめられてしまいます）。
+毎回打つのは長いので、`reportmd` という名前で呼べるようにしておくと、ふつうに入れたときと同じように使えます。bash・zsh の関数は、端末から打ったときだけ `-t` を付けるので、`reportmd build --stdin < a.reportmd` のようなリダイレクトや、スクリプトからの呼び出しもそのまま使えます（`-t` を付けると、入力が端末でないときに失敗し、エラー出力も標準出力にまとめられてしまいます）。
+
+bash は `~/.bashrc`、zsh（macOS の既定のシェル）は `~/.zshrc` に、次を書きます（前の版の README の `alias reportmd=…` を書いていても、1行目で取り消します）。
 
 ```bash
-# ~/.bashrc に書く（前の版の README の alias reportmd=… を書いていても、1行目で取り消す）
 unalias reportmd 2>/dev/null
 reportmd() {
   local tty=
@@ -52,13 +55,15 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Get-Content -Raw -Encoding UTF8 a.reportmd | docker run --rm -i -v "$($PWD.ProviderPath):/work" reportmd build --stdin a.reportmd
 ```
 
-```bash
-reportmd init myreport            # 雛形を作る
-reportmd build report.reportmd    # report.pdf を作る
-reportmd watch report.reportmd    # 保存するたびに PDF を作り直す（Ctrl+C で終了）
-reportmd doctor                   # イメージの中に必要なものが揃っているか調べる
-reportmd --version                # イメージの中の reportmd のバージョン
-```
+関数を書いて端末を開き直すと、次のように使えます。
+
+| コマンド | 説明 |
+| --- | --- |
+| `reportmd init myreport` | 雛形を作る |
+| `reportmd build report.reportmd` | `report.pdf` を作る |
+| `reportmd watch report.reportmd` | 保存するたびに PDF を作り直す（Ctrl+C で終了） |
+| `reportmd doctor` | イメージの中に必要なものが揃っているか調べる |
+| `reportmd --version` | イメージの中の reportmd のバージョンを表示する |
 
 Docker で使うときの注意：
 
@@ -66,14 +71,15 @@ Docker で使うときの注意：
 - コンテナから見えるのは、コマンドを打ったフォルダの中だけです。`../images/a.png` のような外のファイルも、`/home/…` や `C:\…` の絶対パス、`-c` で指定する別の場所の設定ファイルも使えません（「見つかりません」のエラーになります）。レポートのフォルダに移ってから実行してください。
 - 使えるフォントは、イメージに入っているもの（IPAex明朝・IPAexゴシック・Noto Sans CJK JP など）だけです。`reportmd fonts` に出るのも、イメージの中のフォントです。游明朝などのほかのフォントを使うときは、使うフォントのファイルだけを1つのフォルダに集め、そのフォルダを `/usr/local/share/fonts` の下に見せます（上の関数の `docker run` に `-v` を足します）。`C:\Windows\Fonts` をまるごと見せると、起動のたびにフォントを読み直すので、1回ごとに数秒以上遅くなります。
 
+  たとえば、WSL で Windows の游明朝（`yumin*.ttf`）を使うときは、次のように集めて、`docker run` に `-v ~/reportmd-fonts:/usr/local/share/fonts/host:ro` を足します。
+
   ```bash
-  # 例：游明朝（yumin*.ttf）を使う
   mkdir -p ~/reportmd-fonts && cp /mnt/c/Windows/Fonts/yumin*.ttf ~/reportmd-fonts/
-  # docker run に足す：-v ~/reportmd-fonts:/usr/local/share/fonts/host:ro
   ```
 
+  PowerShell では、次のように集めます。
+
   ```powershell
-  # 例：游明朝（yumin*.ttf）を使う
   mkdir $HOME\reportmd-fonts; Copy-Item C:\Windows\Fonts\yumin*.ttf $HOME\reportmd-fonts
   # docker run に足す：-v "$HOME\reportmd-fonts:/usr/local/share/fonts/host:ro"
   ```

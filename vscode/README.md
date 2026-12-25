@@ -26,8 +26,10 @@ reportmd（Markdown で大学のレポートを書いて PDF にするツール�
 
 ## インストール
 
+リポジトリの最上位で次を実行すると、`vscode/reportmd-0.10.6.vsix` ができます（Node.js が必要です）。
+
 ```bash
-make vscode         # リポジトリの最上位で実行する。vscode/reportmd-0.10.6.vsix ができる（Node.js が必要）
+make vscode
 ```
 
 `make vscode` は、`.vsix` を作る vsce を含む依存パッケージをロックファイルのとおりに取り込み（依存パッケージのインストールスクリプトは動かしません）、pdf.js をコピーしてから `npm run package` を実行します。GitHub の [Releases](https://github.com/stervan-0/reportmd/releases) に、できあがった `.vsix` も置いています。
@@ -95,9 +97,11 @@ reportmd・Pandoc・XeLaTeX を入れずに、Docker のイメージの中の re
 ## 開発
 
 ```bash
-npm ci --ignore-scripts && node scripts/copy-pdfjs.js   # テストに使うライブラリと vsce を取り込み、プレビューに使う pdf.js を media/pdfjs にコピーする
-npm test       # 色分け・出力の読み取り・スキーマ・拡張機能の動作・プレビューの画面のテスト
+npm ci --ignore-scripts && node scripts/copy-pdfjs.js
+npm test
 ```
+
+1行目で、テストに使うライブラリと vsce を取り込み、プレビューに使う pdf.js を `media/pdfjs` にコピーします。2行目で、色分け・出力の読み取り・スキーマ・拡張機能の動作・プレビューの画面をテストします。
 
 リポジトリの最上位で `make vscode-test` とすると、取り込みからテストまでを同じ手順で行います。
 

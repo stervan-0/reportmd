@@ -67,13 +67,13 @@ brew install --cask mactex-no-gui font-ipaexfont font-noto-sans-mono-cjk-jp
 | `reportmd-<拡張機能の版>.vsix` | VS Code 拡張機能（版は reportmd とは別に付けています。例：`reportmd-0.10.6.vsix`） |
 | `SHA256SUMS` | 各ファイルのチェックサム |
 
-ダウンロードした実行ファイルは、チェックサムを確かめてから、`reportmd`（Windows では `reportmd.exe`）に名前を変えて、PATH の通ったフォルダに置きます。次の例では、ダウンロードした版（`v=` の値）と、自分の OS・CPU に合うファイル名（`f=` の値）を書き換えてください。版の入ったファイル名をそのまま書くので、ダウンロードのフォルダに前の版が残っていても、取り違えません。
+ダウンロードした実行ファイルは、チェックサムを確かめてから、`reportmd`（Windows では `reportmd.exe`）に名前を変えて、PATH の通ったフォルダに置きます。次の例では、ダウンロードした版（`v=` の値）と、自分の OS・CPU に合うファイル名（`f=` の値。Apple シリコンの macOS なら `reportmd-$v-darwin-arm64`）を書き換えてください。版の入ったファイル名をそのまま書くので、ダウンロードのフォルダに前の版が残っていても、取り違えません。
 
 Linux・macOS（WSL を含む）では、端末で次を実行します。`SHA256SUMS` も同じフォルダにダウンロードしておきます。
 
 ```bash
 v=0.23.2
-f=reportmd-$v-linux-amd64          # macOS（Apple シリコン）は reportmd-$v-darwin-arm64
+f=reportmd-$v-linux-amd64
 grep " $f\$" SHA256SUMS | shasum -a 256 -c \
   && mkdir -p ~/.local/bin \
   && chmod +x "$f" \
@@ -111,15 +111,15 @@ Go 1.22 以上が必要です。リポジトリを取ってきて、そのフォ
 ```bash
 git clone https://github.com/stervan-0/reportmd.git
 cd reportmd
-make install            # ~/.local/bin/reportmd に入れる（PREFIX=/usr/local で変更）
+make install
 ```
+
+`~/.local/bin/reportmd` に入ります。場所は `make install PREFIX=/usr/local` のように変えられます。
 
 そのほかに、次のコマンドがあります。
 
-```bash
-make uninstall          # 取り除く（監視で使うキャッシュ ~/.cache/reportmd も消す。install で PREFIX を指定した場合は、同じ PREFIX を指定）
-make dist               # Linux・macOS・Windows 向けの実行ファイルを dist/ に作る
-```
+- `make uninstall`：取り除きます（監視で使うキャッシュ `~/.cache/reportmd` も消します）。`make install` で `PREFIX` を指定した場合は、同じ `PREFIX` を指定します。
+- `make dist`：Linux・macOS・Windows 向けの実行ファイルを `dist/` に作ります。
 
 `make install` は Linux・macOS（WSL を含む）向けです。Windows の PowerShell では動きません。Windows では、上の[ダウンロード](#ダウンロード)の実行ファイルを使うか、WSL の中で `make install` するか、[Docker](docker.md) を使ってください。
 

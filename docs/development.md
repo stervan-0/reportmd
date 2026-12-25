@@ -1,9 +1,7 @@
 # 開発
 
-```bash
-make build     # ./reportmd を作る
-make test      # go vet と go test
-```
+- `make build`：`./reportmd` を作ります。
+- `make test`：`go vet` と `go test` を実行します。
 
 リリースは、Version を上げたコミットを main に入れてから、GitHub Actions のワークフロー（`.github/workflows/release.yml`）で作ります。全 OS 向けの実行ファイル・`.vsix`・`SHA256SUMS` が Releases に置かれます。始め方は次の2つです。
 
