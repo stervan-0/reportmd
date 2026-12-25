@@ -167,7 +167,7 @@ reportmd
 - フォルダに `.reportmd` がなければ、雛形（`report.reportmd`・`setting.json`・`references.bib`・`images/`）を作るか尋ねます。
 - `.reportmd` を PDF にしてビューアで開き、あとは `.reportmd`・画像・設定を保存するたびに PDF を作り直します（Ctrl+C で終了）。
 - Windows では、開いている PDF を置き換えられるビューア（SumatraPDF やブラウザなど）を使ってください。Adobe Acrobat Reader のように PDF を開いたままにするビューアでは、作り直すたびに「上書きできません」のエラーになります（そのときは PDF を閉じてから、`.reportmd` をもう一度保存してください）。SumatraPDF は作り直した PDF を自動で読み込み直しますが、ブラウザはふつう読み込み直さないので、手で再読み込みしてください。
-- WSL で動かして Windows のフォルダ（`/mnt/c/...`）に PDF を作るときは、Adobe Acrobat Reader などで開いたままでも、ふつうは作り直せます。ただし、ビューアは開き直すまで古い内容を表示するので、PDF が変わらないときは開き直してください。作り直せずに「PDF を書き込めません」のエラーになったときは、PDF を閉じてから `.reportmd` をもう一度保存してください。
+- WSL で動かして Windows のフォルダ（`/mnt/c/...`）に PDF を作るときは、Adobe Acrobat Reader で開いたままでも作り直せます。ただし、Acrobat Reader は作り直した PDF を自動で読み込み直さないので、表示が変わらないときは開き直してください。ビューアの開き方によっては作り直せず、「PDF を書き込めません」のエラーになることがあります。そのときは、PDF を閉じてから `.reportmd` をもう一度保存してください。
 
 文書の拡張子は `.reportmd` です。0.1.0 の `.rmd` もそのまま使えます（`.rmd` は R Markdown と同じ拡張子なので、0.11.0 で変えました）。
 
