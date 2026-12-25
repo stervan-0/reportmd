@@ -46,13 +46,13 @@ grep " $f\$" SHA256SUMS | shasum -a 256 -c \
 
 macOS では、ダウンロードしたファイルに付く隔離の印のため、初回は「開発元を確認できない」と止められます。`xattr -d com.apple.quarantine ~/.local/bin/reportmd` で外してください。
 
-Windows では、PowerShell で次を実行します。チェックサムを確かめて、`%LOCALAPPDATA%\Programs\reportmd\reportmd.exe` に置き、そのフォルダを自分の PATH に加えます。PATH の変更は、開き直した PowerShell や VS Code から有効になります。
+Windows では、PowerShell で次を実行します。チェックサムを確かめて、ダウンロードしたファイルに付くブロックの印を外し（`Unblock-File`）、`%LOCALAPPDATA%\Programs\reportmd\reportmd.exe` に置き、そのフォルダを自分の PATH に加えます。PATH の変更は、開き直した PowerShell や VS Code から有効になります。
 
 ```powershell
 $v = '0.23.2'
 $f = "reportmd-$v-windows-amd64.exe"
 $want = ((Select-String -Path SHA256SUMS -SimpleMatch " $f").Line -split ' ')[0]
-if ((Get-FileHash $f).Hash -ne $want) { throw "チェックサムが一致しません: $f" }
+if ((Get-FileHash $f).Hash -eq $want) { Unblock-File $f } else { throw "チェックサムが一致しません: $f" }
 $dir = "$env:LOCALAPPDATA\Programs\reportmd"
 New-Item -ItemType Directory -Force $dir | Out-Null
 Move-Item -Force $f "$dir\reportmd.exe"
@@ -61,6 +61,8 @@ if (";$path;" -notlike "*;$dir;*") {
   [Environment]::SetEnvironmentVariable('Path', (@($path, $dir) | Where-Object { $_ }) -join ';', 'User')
 }
 ```
+
+実行ファイルには、発行元を示す署名（コード署名証明書による署名）を付けていません。そのため、ブロックの印が付いたまま実行すると、「Windows によって PC が保護されました」（発行元: 不明な発行元）と出て止められることがあります。上の手順で置いたものは印を外してあるので、ふつうは出ません。手で置いたものなどで出たときは、チェックサムが一致することを確かめてから、画面の「詳細情報」→「実行」を選ぶか、PowerShell で `Unblock-File` にそのファイルのパスを付けて実行してください。Windows 11 の「スマート アプリ コントロール」が有効なときは、これでも止められることがあります。その場合は、WSL か [Docker](#docker-で使う) で使ってください。
 
 ## インストール（ソースから）
 
