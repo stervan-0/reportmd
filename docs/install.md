@@ -4,7 +4,7 @@ reportmd のほかに、Pandoc・XeLaTeX・フォントが必要です。自分�
 
 1. [Pandoc・XeLaTeX・フォントを入れる](#pandocxelatexフォントを入れる)
 2. reportmd を入れる（[ダウンロード](#ダウンロード) か [ソースから](#ソースからインストール)）
-3. `reportmd doctor` で、揃ったかどうかを確かめる
+3. `reportmd doctor` で、揃ったかどうかを[確かめる](#確かめる)
 
 ## Pandoc・XeLaTeX・フォントを入れる
 
@@ -52,18 +52,8 @@ brew install --cask mactex-no-gui font-ipaexfont font-noto-sans-mono-cjk-jp
 2. TeX Live を、[TeX Live の Windows 向けのページ](https://tug.org/texlive/windows.html)にあるインストーラーで入れます。インストール先のパスには、日本語などの文字を入れないでください。
 3. フォントのファイルをダウンロードして、右クリックの「すべてのユーザーに対してインストール」で入れます。
    - IPAex明朝・IPAexゴシック：[IPAex フォントのページ](https://moji.or.jp/ipafont/)
-   - Noto Sans Mono CJK JP：[Noto CJK の Releases](https://github.com/notofonts/noto-cjk/releases)
+   - Noto Sans Mono CJK JP：[Noto CJK の Sans2.004 の Releases](https://github.com/notofonts/noto-cjk/releases/tag/Sans2.004) の `11_NotoSansMonoCJKjp.zip` を展開した `.otf`
 4. PowerShell を開き直します。
-
-### 確かめる
-
-reportmd を入れたあとで、次を実行します。
-
-```bash
-reportmd doctor
-```
-
-「PDF を生成する準備ができています」と出れば、揃っています。`[NG]` の行があれば、そこに書かれたものを入れてください。フォントだけが足りないときは、`reportmd fonts` に出る名前を設定の `font` に書いて、手元のフォントを使うこともできます。
 
 ## ダウンロード
 
@@ -116,12 +106,42 @@ if (";$path;" -notlike "*;$dir;*") {
 
 ## ソースからインストール
 
-Go 1.22 以上が必要です。リポジトリのフォルダで実行します。
+Go 1.22 以上が必要です。リポジトリを取ってきて、そのフォルダで実行します。
 
 ```bash
+git clone https://github.com/stervan-0/reportmd.git
+cd reportmd
 make install            # ~/.local/bin/reportmd に入れる（PREFIX=/usr/local で変更）
+```
+
+そのほかに、次のコマンドがあります。
+
+```bash
 make uninstall          # 取り除く（監視で使うキャッシュ ~/.cache/reportmd も消す。install で PREFIX を指定した場合は、同じ PREFIX を指定）
 make dist               # Linux・macOS・Windows 向けの実行ファイルを dist/ に作る
 ```
 
 `make install` は Linux・macOS（WSL を含む）向けです。Windows の PowerShell では動きません。Windows では、上の[ダウンロード](#ダウンロード)の実行ファイルを使うか、WSL の中で `make install` するか、[Docker](docker.md) を使ってください。
+
+## 確かめる
+
+```bash
+reportmd doctor
+```
+
+「PDF を生成する準備ができています」と出れば、揃っています。`[NG]` の行があれば、そこに書かれたものを入れてください。
+
+フォントだけが足りないときは、手元のフォントを使うこともできます。`reportmd fonts` に出る名前を、レポートのフォルダの `setting.json` に書きます。本文は `font.main`、コードは `font.mono`、見出しは `heading.font` です。
+
+```json
+{
+  "font": { "main": "Yu Mincho" },
+  "heading": { "font": "Yu Gothic" }
+}
+```
+
+`reportmd doctor` は、指定しなければ既定のフォントを調べます。設定に書いたフォントを調べるときは、設定ファイルを指定します。
+
+```bash
+reportmd doctor -c setting.json
+```

@@ -2,9 +2,11 @@
 
 Docker があれば、Go・Pandoc・XeLaTeX・フォントを自分で入れなくても使えます。必要なものは、すべてイメージに入っています。Windows の PowerShell（Docker Desktop）からも使えます。
 
-まず、このリポジトリのフォルダでイメージを作ります（最初の1回だけ。TeX Live を取ってくるので数分かかります）。
+まず、このリポジトリを取ってきて、そのフォルダでイメージを作ります（最初の1回だけ。TeX Live を取ってくるので数分かかります）。
 
 ```bash
+git clone https://github.com/stervan-0/reportmd.git
+cd reportmd
 docker build -t reportmd .
 ```
 

@@ -3,11 +3,16 @@
 Markdown の書きやすさのまま、大学のレポートに必要な組版（改ページ・右揃え・中央揃え・字下げ・見出し番号・図表番号・数式番号）を追加して、PDF を出力するツールです。次のような文書から、見出し番号や図表番号の付いた PDF ができます。
 
 ```markdown
-#1 実験方法
+#1 実験結果
 
-図の番号は自動で付き、本文から @sys のように参照できる。
+表の番号は自動で付き、本文から @result のように参照できる。
 
-![f:処理の流れ](images/pipeline.png){#sys}
+![t:測定結果]{#result}
+
+| 回 | 時間（秒） |
+| --- | --- |
+| 1 | 12.3 |
+| 2 | 11.8 |
 
 <-> 中央揃えの行
 ```
@@ -28,16 +33,24 @@ Go で書いた1つの実行ファイルで動きます（Ruby などの実行�
 次のどれかで入れます。
 
 - **ダウンロード**：[Releases](https://github.com/stervan-0/reportmd/releases) に、Linux・macOS・Windows 向けの実行ファイルがあります。置き方は[インストール](docs/install.md#ダウンロード)を参照してください。
-- **ソースから**（Linux・macOS・WSL）：`make install` で `~/.local/bin/reportmd` に入ります（[詳しく](docs/install.md#ソースからインストール)）。
-- **Docker**：Pandoc・XeLaTeX・フォントを自分で入れずに使えます。
+- **ソースから**（Linux・macOS・WSL）：`git clone https://github.com/stervan-0/reportmd.git` で取ってきたフォルダの中で `make install` を実行すると、`~/.local/bin/reportmd` に入ります（[詳しく](docs/install.md#ソースからインストール)）。
+- **Docker**：Pandoc・XeLaTeX・フォントを自分で入れずに使えます。まず、イメージを作ります（最初の1回だけ）。
 
   ```bash
-  docker build -t reportmd .      # 最初の1回だけ。このリポジトリのフォルダで
-  # レポートのフォルダで（Linux・macOS・WSL）
-  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd build report.reportmd
+  git clone https://github.com/stervan-0/reportmd.git
+  cd reportmd
+  docker build -t reportmd .
   ```
 
-  PowerShell での打ち方や、`reportmd` という名前で呼べるようにする方法は [Docker で使う](docs/docker.md)にあります。
+  あとは、レポートを置くフォルダで実行します（Linux・macOS・WSL の例）。
+
+  ```bash
+  mkdir -p ~/myreport && cd ~/myreport
+  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd init                    # 雛形を作る
+  docker run --rm -it -v "$PWD:/work" -u "$(id -u):$(id -g)" reportmd build report.reportmd   # report.pdf を作る
+  ```
+
+  PowerShell での打ち方や、`reportmd` という名前で呼べるようにする方法は [Docker で使う](docs/docker.md)にあります。下の「使い方」の `reportmd` は、この方法で名前を付けてから使えます。
 
 ## 使い方
 
