@@ -72,7 +72,7 @@ brew install --cask mactex-no-gui font-ipaexfont font-noto-sans-mono-cjk-jp
 Linux・macOS（WSL を含む）では、端末で次を実行します。`SHA256SUMS` も同じフォルダにダウンロードしておきます。
 
 ```bash
-v=0.23.2
+v=0.23.3
 f=reportmd-$v-linux-amd64
 grep " $f\$" SHA256SUMS | shasum -a 256 -c \
   && mkdir -p ~/.local/bin \
@@ -91,7 +91,7 @@ macOS では、ダウンロードしたファイルに付く隔離の印のた�
 Windows では、PowerShell で次を実行します。チェックサムを確かめて、`%LOCALAPPDATA%\Programs\reportmd\reportmd.exe` に置き、そのフォルダを自分の PATH に加えます。PATH の変更は、開き直した PowerShell や VS Code から有効になります。
 
 ```powershell
-$v = '0.23.2'
+$v = '0.23.3'
 $f = "reportmd-$v-windows-amd64.exe"
 $want = ((Select-String -Path SHA256SUMS -SimpleMatch " $f").Line -split ' ')[0]
 if ((Get-FileHash $f).Hash -ne $want) { throw "チェックサムが一致しません: $f" }
