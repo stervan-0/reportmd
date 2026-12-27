@@ -238,6 +238,8 @@ var filterCases = []filterCase{
 		has: []string{"構成は図1", "値は図1と同じ", "図は図3", "表は表1"}},
 	{name: "直前が日本語でも、コード・メールアドレス・URL は置き換えない", rmd: refDoc + "`値@sys` と、連絡先はa@sys.com、<https://example.com/図@sys>、$値@sys$\n", format: "html",
 		has: []string{"値@sys</code>", "連絡先はa@sys.com", ">https://example.com/図@sys</a>"}, count: map[string]int{`href="#sys"`: 0}},
+	{name: "直前がギリシャ文字・ローマ数字・丸数字などの @名前", rmd: refDoc + "係数α@resultと第Ⅱ@{result}と①@resultとＡ@result\n", format: "plain", has: []string{"係数α表1と第Ⅱ表1と①表1とＡ表1"}},
+	{name: "直前が句読点・括弧・絵文字の @名前", rmd: refDoc + "結果、@resultと（@{result}）と😀@result\n", format: "plain", has: []string{"結果、表1と（表1）と😀表1"}},
 	{name: "直前が欧文の文字なら、メールアドレスとして置き換えない", rmd: refDoc + "josé@sys.com と é@sys\n", format: "plain", has: []string{"josé@sys.com と é@sys"}},
 	{name: "直前が日本語の @{名前} の、-- や ... のある名前", rmd: "![f:甲](a.png){#fig--a}\n\n![f:乙](a.png){#b---c}\n\n![f:丙](a.png){#d...e}\n\n甲は@{fig--a}、乙は@{b---c}、丙は@{d...e}に。\n", format: "plain", has: []string{"甲は図1、乙は図2、丙は図3に。"}},
 	{name: "続けて書いた、直前が日本語の @名前", rmd: refDoc + "図は@{sys}@{third}と@sys@result\n", format: "plain", has: []string{"図は図1図3と図1表1"}},
