@@ -16,10 +16,11 @@ import (
 // 標準入力からは、次の形のメッセージを続けて受け取る（仕様 13.4）。
 //
 //	<バイト数>\n<内容>   … 文書の内容を、この内容に置き換える
-//	-\n                  … 置き換えをやめて、ファイルの内容を使う（保存したとき・編集を取り消したとき）
+//	-\n                  … 置き換えをやめて、ファイルの内容を使う（保存したとき・編集を取り消して保存済みの状態に戻ったとき・保存せずに閉じたとき）
 type liveSource struct {
 	mu    sync.Mutex
 	text  []byte // nil なら、ファイルの内容を使う
+	files int    // 受け取った「-」の数（watchLoop が保存し直したことを知るのに使う。保存したとき以外にも届く）
 	first chan struct{}
 	once  sync.Once
 }
@@ -53,6 +54,9 @@ func (l *liveSource) read(r io.Reader) {
 		}
 		l.mu.Lock()
 		l.text = text
+		if text == nil {
+			l.files++
+		}
 		l.mu.Unlock()
 		l.received()
 	}
@@ -72,6 +76,13 @@ func (l *liveSource) get() []byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.text
+}
+
+// fileMessages は、これまでに受け取った「-」の数。
+func (l *liveSource) fileMessages() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.files
 }
 
 // state は、文書の内容（置き換えた内容、なければファイルの内容）のハッシュ。監視で変更を見つけるのに使う。

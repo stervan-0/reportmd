@@ -24,7 +24,10 @@ const watchInterval = 200 * time.Millisecond
 // 変更を監視し、変更があるたびに生成し直す。エラーがあっても監視は続ける。
 // live（--stdin）があれば、文書の内容はファイルの代わりに live のものを使い、その内容が変わったときに
 // 生成し直す（保存して、ファイルが受け取った内容と同じになっただけなら、生成し直さない）。
-func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSource, run func() int) int {
+// run は生成して、出力先をほかのアプリが開いていて置き換えられなかった（build.ErrOutputInUse）かを返す。
+// そのときは、閉じてから入力ファイルを保存し直すように知らせているので、live があっても、内容が同じでも、
+// 入力ファイルを保存し直したら（更新時刻か大きさが変わるか、live が「-」を受け取ったら）生成し直す。
+func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSource, run func() (outputInUse bool)) int {
 	ignore := map[string]bool{}
 	if abs, err := filepath.Abs(output); err == nil {
 		ignore[abs] = true
@@ -37,9 +40,34 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 		state = func() string { return snapshot(input, configPaths, ignore) + live.state(input) }
 		live.waitFirst()
 	}
+	// saved は、このエラーのあとに保存し直したことを知るためのもの（retry のときだけ調べる）。更新時刻の分解能が
+	// 粗いファイルシステム（FAT の2秒など）で、続けて保存しても変わらないことがあるので、live では保存したときに届く
+	// 「-」の数も使う。live がなければ、入力ファイルの更新時刻と大きさは state（snapshot）でも見ているので、
+	// saved が効くのは、snapshot が入力ファイルの変化を見ない場合だけで、たとえば次のとき。
+	//   - 入力ファイルの名前が「.」で始まる。
+	//   - 入力ファイルのディレクトリ（その下を含む）のファイルが watchMaxFiles を超えて、入力ファイルが数から外れた。
+	//   - 入力ファイルか、それを置いたディレクトリ（filepath.Dir(input)）がシンボリックリンク。snapshot はリンクの先を見ない。
+	saved := func() string {
+		s := "missing"
+		if info, err := os.Stat(input); err == nil {
+			s = fmt.Sprintf("%d|%d", info.ModTime().UnixNano(), info.Size())
+		}
+		if live != nil {
+			s += fmt.Sprintf("|%d", live.fileMessages())
+		}
+		return s
+	}
 
+	// 内容（--stdin がなければ、入力ファイルの更新時刻と大きさも）は生成の前に調べておき、生成している間の変更も
+	// 見逃さない。保存し直したか（saved）は生成のあとに調べる。--stdin で内容が同じなら、知らせを出す前の保存
+	// （生成の途中の自動保存など）では生成し直さない（生成し直しても、PDF を開いているアプリをまだ閉じていないので、
+	// 同じエラーを繰り返すだけになる）。
 	last := state()
-	run()
+	retry := run()
+	lastSaved := ""
+	if retry {
+		lastSaved = saved()
+	}
 	fmt.Fprintln(c.Stderr, "変更を監視しています（Ctrl+C で終了）")
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
@@ -50,12 +78,16 @@ func (c *CLI) watchLoop(input, output string, configPaths []string, live *liveSo
 		case <-ticker.C:
 		}
 		current := state()
-		if current == last {
+		changed := current != last || (retry && saved() != lastSaved)
+		last = current
+		if !changed {
 			continue
 		}
-		last = current
 		fmt.Fprintf(c.Stderr, "\n[%s] 変更を検出しました。生成し直します\n", time.Now().Format("15:04:05"))
-		run()
+		retry = run()
+		if retry {
+			lastSaved = saved()
+		}
 	}
 }
 

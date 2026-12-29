@@ -48,6 +48,7 @@ concurrency:
 
 env:
   # 配る実行ファイルを作る Go の版。標準ライブラリの修正を取り込むため、新しい版が出たら上げる
+  # （test-windows.yml がこの行を読むので、形を変えるときは合わせる）
   RELEASE_GO_VERSION: "1.27.4"
 
 jobs:
@@ -135,6 +136,31 @@ jobs:
       - name: テスト
         run: make test
 
+  # 配る版の Go で、Windows でもテストを動かす（開いている PDF を上書きできないときの判定など、Windows だけで
+  # 動くテストを含む。internal/build/inuse_windows_test.go）。test-windows.yml と同じテスト。
+  # Pandoc・XeLaTeX を使うテストは、ないので飛ばされる
+  test-windows:
+    needs: tag
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.tag.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ env.RELEASE_GO_VERSION }}
+
+      # pwsh では、途中のコマンドの失敗を見逃すことがあるので、bash で動かす（-e で止まる）
+      - name: go vet
+        shell: bash
+        run: go vet ./...
+
+      - name: テスト
+        shell: bash
+        run: go test ./...
+
   binaries:
     needs: tag
     runs-on: ubuntu-latest
@@ -214,7 +240,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [tag, test-min-go, binaries, vscode]
+    needs: [tag, test-min-go, test-windows, binaries, vscode]
     runs-on: ubuntu-latest
     permissions:
       contents: write
