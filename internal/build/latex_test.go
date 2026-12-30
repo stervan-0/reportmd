@@ -1694,6 +1694,52 @@ func TestPDFWrappedCodeOmitsBreakSymbols(t *testing.T) {
 	}
 }
 
+// 折り返しても、書いた「-」が消えない（issue #27）。行末に「-」が来ると、pdftotext や pdfium（Chrome）は、単語の途中の
+// ハイフンとみなして除くので、「-」のすぐ後ろでは、ほかに折り返せる所がないときしか折り返さない。
+func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	// 「-」がちょうど行末に来るものが含まれるよう、前の長さを1文字ずつ変える（1行には約94文字が入る）
+	var lines []string
+	for n := 86; n <= 94; n++ {
+		head := strings.Repeat("x", n-4)
+		lines = append(lines,
+			head+"--option-name=value"+strings.Repeat("z", 20),
+			head+" - -C dir",
+			`"$A"`+head[:n-10]+`"$B"-"$C"--"$D"`+strings.Repeat("z", 20))
+	}
+	lines = append(lines, strings.Repeat("a-b", 50))
+	for name, lang := range map[string]string{"色なし": "", "色あり": "sh"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pdf := buildPDF(t, "```"+lang+"\n"+strings.Join(lines, "\n")+"\n"+strings.Repeat("-", 120)+"\n```\n", config.Default())
+			out, err := exec.Command("pdftotext", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(strings.Fields(string(out)), "")
+			for _, line := range lines {
+				// 色を付けたコードは、1つのトークンの中では折り返せない（「-」のすぐ後ろしか候補がない）ので、除く
+				if lang != "" && (strings.Contains(line, "--option-name") || strings.HasPrefix(line, "a-b")) {
+					continue
+				}
+				if want := strings.Join(strings.Fields(line), ""); !strings.Contains(got, want) {
+					t.Errorf("書いたとおりに取り出せない: %q", line)
+				}
+			}
+			raw, err := exec.Command("pdftotext", "-raw", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), strings.Repeat("-", 100)) {
+				t.Error("「-」だけの長い行を折り返していない")
+			}
+		})
+	}
+}
+
 // 脚注のある表がページの境目に来ても、体裁が崩れないこと。
 //   - 表の前で改ページされたときに、くり返し用の見出し行と下端の線を出さない
 //   - 表の終わりで脚注の文が次のページに続くときに、見出し行のないページができない

@@ -304,6 +304,23 @@
 \renewcommand{\FancyVerbBreakAnywhereSymbolPre}{\hbox{\,\footnotesize\reportmd@breaksymbol{_\rfloor}{1000}{%
   270 0 m 270 980 l 270 991 261 1000 250 1000 c 239 1000 230 991 230 980 c 230 40 l 48 40 l 37 40 28 31 28 20 c %
   28 9 37 0 48 0 c h}}}
+% 行末に「-」が来ると、PDF ビューアが単語の途中のハイフンとみなし、コピーした文字から除くことがある。そこで「-」の
+% すぐ後ろでは、ほかに折り返せる所がないときしか折り返さない（ペナルティーを 9999 にする）。「-」は、fancyvrb の
+% \@noligs がアクティブ文字にしているので、直後にペナルティーを置く定義にする。構文の色の命令（\AttributeTok{-} など）の
+% あとは、色を戻す \special が挟まるので、引数の終わりが「-」だったかを \ifreportmd@hyphen に残し、次の区切りで使う
+\newif\ifreportmd@hyphen
+\newcommand{\reportmd@hyphenchar}{\leavevmode\kern\z@\char`\-\penalty9999\relax}
+\begingroup\lccode`\~=`\-\lowercase{\endgroup\newcommand{\reportmd@sethyphen}{\let~\reportmd@hyphenchar}}
+\g@addto@macro\FV@BreakLinesIndentationHook{\exhyphenpenalty9999\relax
+  \expandafter\def\expandafter\@noligs\expandafter{\@noligs\reportmd@sethyphen}\reportmd@sethyphen}
+\def\FV@Break@GroupTemplate#1{%
+  {#1\relax\ifnum\lastpenalty=9999 \global\reportmd@hyphentrue\else\global\reportmd@hyphenfalse\fi}}
+% （\relax は、読みかけの文字をリストに入れてから \lastpenalty を調べるため）
+\newcommand{\reportmd@afterhyphen}[1]{\relax\ifnum\lastpenalty=9999 \else\ifreportmd@hyphen\penalty9999 \else#1\fi\fi\global\reportmd@hyphenfalse}
+\let\reportmd@anywherebreak\FancyVerbBreakAnywhereBreak
+\renewcommand{\FancyVerbBreakAnywhereBreak}{\reportmd@afterhyphen\reportmd@anywherebreak}
+\let\reportmd@anytoken\FV@Break@AnyToken
+\def\FV@Break@AnyToken#1{\ifx\FV@FVSpaceToken#1\FV@BreakBuffer@Append{\reportmd@afterhyphen{}}\fi\reportmd@anytoken{#1}}
 \makeatother
 \definecolor{reportmdcodebg}{HTML}{F5F5F5}
 \definecolor{reportmdcodeborder}{HTML}{BFBFBF}
