@@ -1694,6 +1694,54 @@ func TestPDFWrappedCodeOmitsBreakSymbols(t *testing.T) {
 	}
 }
 
+// 折り返しの記号は、文字として取り出せなくても、紙面には描かれている（issue #27）
+func TestPDFWrappedCodeDrawsBreakSymbols(t *testing.T) {
+	latexReady(t)
+	for _, tool := range []string{"pdftotext", "pdftoppm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " がありません")
+		}
+	}
+	cfg := config.Default()
+	cfg.Code.Background, cfg.Code.Border = false, false
+	pdf := buildPDF(t, "```\n"+strings.Repeat("abcdefghij", 15)+"\n```\n", cfg)
+	out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var box [][4]float64 // 1行目と2行目の xMin, yMin, xMax, yMax（pt）
+	for _, m := range regexp.MustCompile(`xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">[a-j]{20,}<`).FindAllStringSubmatch(string(out), -1) {
+		var b [4]float64
+		for i := range b {
+			b[i], _ = strconv.ParseFloat(m[i+1], 64)
+		}
+		box = append(box, b)
+	}
+	if len(box) != 2 {
+		t.Fatalf("2行に折り返すはず: %v\n%s", box, out)
+	}
+	// 範囲（pt）の中に黒い点があるか（288dpi＝1pt が4画素）
+	dark := func(x0, y0, x1, y1 float64) bool {
+		px := func(v float64) string { return strconv.Itoa(int(v * 4)) }
+		pgm, err := exec.Command("pdftoppm", "-r", "288", "-gray", "-x", px(x0), "-y", px(y0), "-W", px(x1-x0), "-H", px(y1-y0), pdf).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := strings.SplitN(string(pgm), "\n255\n", 2)
+		if len(parts) != 2 || parts[1] == "" {
+			t.Fatalf("画像を読めない: %.40q", pgm)
+		}
+		return strings.IndexFunc(parts[1], func(r rune) bool { return r < 100 }) >= 0
+	}
+	first, second := box[0], box[1]
+	if !dark(first[0], second[1], second[0]-1, second[3]) {
+		t.Error("続きの行の先頭の「↪」が描かれていない")
+	}
+	if !dark(first[2]+1, first[1], first[2]+12, first[3]) {
+		t.Error("行末の「⌋」が描かれていない")
+	}
+}
+
 // 折り返しても、書いた「-」が消えない（issue #27）。行末に「-」が来ると、pdftotext や pdfium（Chrome）は、単語の途中の
 // ハイフンとみなして除くので、「-」のすぐ後ろでは、ほかに折り返せる所がないときしか折り返さない。
 func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
@@ -1710,7 +1758,8 @@ func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
 			head+" - -C dir",
 			`"$A"`+head[:n-10]+`"$B"-"$C"--"$D"`+strings.Repeat("z", 20))
 	}
-	lines = append(lines, strings.Repeat("a-b", 50))
+	// 英単語の並びにも、TeX のハイフネーションの「-」（書いていない文字）が入らない
+	lines = append(lines, strings.Repeat("a-b", 50), strings.Repeat("comment", 20), `s = "`+strings.Repeat("comment", 20)+`"`)
 	for name, lang := range map[string]string{"色なし": "", "色あり": "sh"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1721,10 +1770,6 @@ func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
 			}
 			got := strings.Join(strings.Fields(string(out)), "")
 			for _, line := range lines {
-				// 色を付けたコードは、1つのトークンの中では折り返せない（「-」のすぐ後ろしか候補がない）ので、除く
-				if lang != "" && (strings.Contains(line, "--option-name") || strings.HasPrefix(line, "a-b")) {
-					continue
-				}
 				if want := strings.Join(strings.Fields(line), ""); !strings.Contains(got, want) {
 					t.Errorf("書いたとおりに取り出せない: %q", line)
 				}
@@ -1732,6 +1777,10 @@ func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
 			raw, err := exec.Command("pdftotext", "-raw", pdf, "-").Output()
 			if err != nil {
 				t.Fatal(err)
+			}
+			// 既定の動作は行末の「-」を除くので、足された「-」は -raw で調べる
+			if joined := strings.Join(strings.Fields(string(raw)), ""); strings.Count(joined, strings.Repeat("comment", 20)) != 2 {
+				t.Errorf("英単語の途中に「-」が入っている:\n%s", raw)
 			}
 			if strings.Contains(string(raw), strings.Repeat("-", 100)) {
 				t.Error("「-」だけの長い行を折り返していない")

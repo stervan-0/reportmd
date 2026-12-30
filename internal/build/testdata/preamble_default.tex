@@ -285,7 +285,7 @@
 \newenvironment{reportmdsavecode}[1]{\def\FVB@Verbatim{\global\expandafter\let\csname reportmd@codeoptions#1\endcsname\FV@KeyValues\FVB@SaveVerbatim{reportmd#1}}\let\FVE@Verbatim\FVE@SaveVerbatim}{}
 \newcommand{\reportmdusecode}[1]{\expandafter\let\expandafter\FV@KeyValues\csname reportmd@codeoptions#1\endcsname\FVC@UseVerbatim{reportmd#1}}
 \makeatother
-% 折り返しの記号（続きの行の先頭の ↪、空白以外で折り返した行末の ⌋）は、文字ではなく図形として描き、PDF から
+% 折り返しの記号（続きの行の先頭の ↪、空白以外で折り返した行末の ⌋。「-」のすぐ後ろには付かない）は、文字ではなく図形として描き、PDF から
 % コピーした文字に入らないようにする（ActualText を読まない PDF ビューアでも効く）。大きさと位置は、fvextra の既定の記号と同じ。
 % \reportmd@breaksymbol{記号}{形の高さ}{形}：記号と同じ大きさの空の箱に、形を箱の高さに合わせて描く。形は
 % Latin Modern Math の字形の輪郭（下端を 0 とする）。\special の中の長さの単位は bp（1pt = 0.99626bp）
@@ -311,16 +311,25 @@
 \newif\ifreportmd@hyphen
 \newcommand{\reportmd@hyphenchar}{\leavevmode\kern\z@\char`\-\penalty9999\relax}
 \begingroup\lccode`\~=`\-\lowercase{\endgroup\newcommand{\reportmd@sethyphen}{\let~\reportmd@hyphenchar}}
-\g@addto@macro\FV@BreakLinesIndentationHook{\exhyphenpenalty9999\relax
+% 構文の色の命令の引数の中でも、どこでも折り返す（breaknonspaceingroup）。折り返せないと、長い語がはみ出すか、
+% ハイフネーションで、書いていない「-」が入る
+\g@addto@macro\FV@BreakLinesIndentationHook{\booltrue{FV@breaknonspaceingroup}\exhyphenpenalty9999
+  \doublehyphendemerits\z@\finalhyphendemerits\z@
   \expandafter\def\expandafter\@noligs\expandafter{\@noligs\reportmd@sethyphen}\reportmd@sethyphen}
 \def\FV@Break@GroupTemplate#1{%
   {#1\relax\ifnum\lastpenalty=9999 \global\reportmd@hyphentrue\else\global\reportmd@hyphenfalse\fi}}
 % （\relax は、読みかけの文字をリストに入れてから \lastpenalty を調べるため）
-\newcommand{\reportmd@afterhyphen}[1]{\relax\ifnum\lastpenalty=9999 \else\ifreportmd@hyphen\penalty9999 \else#1\fi\fi\global\reportmd@hyphenfalse}
+\newcommand{\reportmd@afterhyphen}[1]{\relax\ifnum\lastpenalty=9999 \else\ifreportmd@hyphen\penalty9999 \else#1\fi\fi}
 \let\reportmd@anywherebreak\FancyVerbBreakAnywhereBreak
 \renewcommand{\FancyVerbBreakAnywhereBreak}{\reportmd@afterhyphen\reportmd@anywherebreak}
-\let\reportmd@anytoken\FV@Break@AnyToken
-\def\FV@Break@AnyToken#1{\ifx\FV@FVSpaceToken#1\FV@BreakBuffer@Append{\reportmd@afterhyphen{}}\fi\reportmd@anytoken{#1}}
+% fvextra の定義に、空白の前の \reportmd@afterhyphen と、文字の前で印を消す処理を加えたもの
+\def\FV@Break@AnyToken#1{%
+  \ifx\FV@FVSpaceToken#1\FV@BreakBuffer@Append{\reportmd@afterhyphen{}\global\reportmd@hyphenfalse}%
+  \else
+    \ifx\FV@LastToken\FV@FVSpaceToken\else\FV@BreakBuffer@Append{\FancyVerbBreakAnywhereBreak}\fi
+    \ifcat\relax\noexpand#1\else\FV@BreakBuffer@Append{\global\reportmd@hyphenfalse}\fi
+  \fi
+  \let\FV@LastToken=#1\FV@BreakBuffer@Append{#1}\FV@Break@Scan}
 \makeatother
 \definecolor{reportmdcodebg}{HTML}{F5F5F5}
 \definecolor{reportmdcodeborder}{HTML}{BFBFBF}
