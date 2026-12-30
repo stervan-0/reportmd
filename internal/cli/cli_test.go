@@ -280,7 +280,7 @@ func TestBuildPDFCodeBlocks(t *testing.T) {
 			}
 			text := pdfText(t, filepath.Join(dir, "report.pdf"))
 			for _, want := range []string{"def hello(name):", "plain block", "unknown language", "echo 'in list'", "in quote", "line 1", "line 70", "item line 1", "item line 70",
-				"inline head", "word word", "end", "bold code", "def f(x)", "cell code", "foot note"} {
+				"inline  head", "word word", "end", "bold code", "def f(x)", "cell code", "foot note"} {
 				contains(t, "PDF の文字", text, want)
 			}
 		})

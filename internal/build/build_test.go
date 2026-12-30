@@ -208,7 +208,7 @@ func TestPreambleCode(t *testing.T) {
 				// 色を戻す \special が leaders と空白の間に入らないよう、色は箱の中の {} に入れる
 				`\cleaders\hbox to.4pt{{\color{reportmdinlinecodebg}\reportmdinline@rule{.4pt}}}\hskip\reportmdinline@n\reportmdinline@sp plus\reportmdinline@n\fontdimen3\font minus\reportmdinline@n\fontdimen4\font`,
 				// 続く空白は1つの leaders にまとめる
-				`\reportmdinline@put\reportmdinline@n\z@\else\unskip\fi\advance\reportmdinline@n\@ne`,
+				`\reportmdinline@put\reportmdinline@n\z@\else\unskip\ifnum\reportmdinline@n>\@ne\unskip\unskip\unskip\unskip\fi\fi\advance\reportmdinline@n\@ne`,
 				`\DeclareRobustCommand{\reportmdinlinecodeend}`, `{\color{reportmdinlinecodebg}\reportmdinline@rule{`,
 				`\let\reportmdinlinecodespace\space`,
 				// 文中のコードの背景は、コードブロックの背景を少し濃くした色

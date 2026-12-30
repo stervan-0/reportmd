@@ -304,6 +304,40 @@
   {\par\unskip\@minipagefalse\endMakeFramed}
 \newcommand{\reportmdcodeframe}{\fcolorbox{reportmdcodeborder}{reportmdcodebg}}
 \makeatother
+% --- コードの中の空白（コピーした空白の数を、書いたとおりにする） ---
+% XeTeX は空白を位置の空きとしてだけ PDF に書くので、空白 n 個分の U+0020 を ActualText に持つ範囲を書く（元の書体の
+% 空白の字形は、U+2002 など別の文字とも共有されるので、字形だけでは足りない）。範囲は n 個で1つにする（1個ずつに分けると、
+% ビューアが1つの空白にまとめる）。中には空白の字形（見えない）を置き、範囲の位置と幅を実際の空白に合わせる
+% （字形そのものには、XeTeX の ActualText を付けない。入れ子になると、poppler が外側の範囲を捨てる）
+\makeatletter
+\newcommand{\reportmd@repeat}[2]{\csname prg_replicate:nn\endcsname{#1}{#2}}
+\edef\reportmd@octalspace{\string\040}
+\newcommand{\reportmd@spanbegin}[1]{\special{pdf:code /Span << /ActualText (\reportmd@repeat{#1}{\reportmd@octalspace}) >> BDC}}
+\newcommand{\reportmd@spanend}{\special{pdf:code EMC}}
+\newcommand{\reportmd@spaceglyphs}[1]{{\XeTeXinterchartokenstate\z@\XeTeXgenerateactualtext\z@\reportmd@repeat{#1}{\char32 }}}
+% コードブロックと言語名付きの文中のコード（fvextra の \FV@Space）：続く空白を数え、元の空白の前に、幅 0 の箱に入れた範囲を
+% 重ねる。元の空白はそのまま置くので、折り返しの位置は変わらない
+\newcount\reportmd@spaces
+\newcommand{\reportmd@verbspace}{\reportmd@spaces\@ne\reportmd@verbspacepeek}
+\newcommand{\reportmd@verbspacepeek}{\futurelet\reportmd@next\reportmd@verbspacenext}
+\newcommand{\reportmd@verbspacenext}{\ifx\reportmd@next\FV@FVSpaceToken\expandafter\reportmd@verbspaceeat\else\expandafter\reportmd@verbspaceput\fi}
+\newcommand{\reportmd@verbspaceeat}[1]{\advance\reportmd@spaces\@ne\reportmd@verbspacepeek}
+\newcommand{\reportmd@verbspaceput}{\hbox to\z@{\reportmd@spanbegin\reportmd@spaces\reportmd@spaceglyphs\reportmd@spaces\reportmd@spanend\hss}%
+  \reportmd@repeat\reportmd@spaces\reportmd@origspace}
+\g@addto@macro\FV@FormattingPrep@PreHook{\let\reportmd@origspace\FV@Space\let\FV@Space\reportmd@verbspace}
+% 文中のコード：空白 #1 個分のグルー #2（伸び縮みし、そこで折り返せる）の両端に、範囲の始まりと終わりを、幅が決まった
+% leaders で重ねる（同じ幅だけ戻すので、全体の幅は変わらない）。伸びた空白でも範囲が端まで届き、行末ではグルーと一緒に
+% 消えるので、始まりと終わりが別の行（別のページ）に分かれない。
+% 字形は、始まりに n-1 個、終わりに1個置く。1個の空白は、ビューアが位置から補うので、付けない
+\let\reportmd@ctrlspace\ %
+\newdimen\reportmd@spacewd
+\newdimen\reportmd@spanwd
+\newcommand{\reportmd@inlinespaces}[2]{\settowidth\reportmd@spacewd{\ttfamily\reportmd@ctrlspace}%
+  \ifnum#1>\@ne\reportmd@spanwd\dimexpr\numexpr#1-1\relax\reportmd@spacewd\relax
+    \cleaders\hbox to\reportmd@spanwd{\reportmd@spanbegin{#1}\ttfamily\reportmd@spaceglyphs{\numexpr#1-1\relax}\hss}\hskip\reportmd@spanwd\hskip-\reportmd@spanwd\fi
+  #2\relax
+  \ifnum#1>\@ne\hskip-\reportmd@spacewd\cleaders\hbox to\reportmd@spacewd{\hss\ttfamily\reportmd@spaceglyphs\@ne\reportmd@spanend}\hskip\reportmd@spacewd\fi}
+\makeatother
 % --- 文中のコード（filter.lua が \reportmdinlinecodestart{}〜\reportmdinlinecodeend{} で囲む） ---
 % 空白で区切った語ごとに箱に入れ、背景（コードブロックの背景を少し濃くした色）を敷く（1語の中では折り返さない）。
 % 空白（filter.lua が1文字ごとに \reportmdinlinecodespace{} を置く）は箱に入れず、背景と同じ色の線の leaders にする。
@@ -311,6 +345,7 @@
 % leaders の端にできる 0.2pt 未満のすき間は、語の背景を左右に 0.2pt 広げて埋める。leaders の箱の中の色は {} に入れる
 % （入れないと、色を戻す \special が箱の直後、leaders と空白の間に入って、エラーになる）。
 % 続く空白は、継ぎ目にすき間ができないよう、前の leaders を取り除いて（\unskip）、空白 n 個分の1つの leaders にする。
+% 2個以上なら、\reportmd@inlinespaces が重ねた leaders と戻しの空きも取り除く（グルーは全部で5つ）。
 % 背景の高さは、中身によらず、等幅の書体の「Ag」の高さと深さ＋上下 1pt にそろえる（それより高い文字ははみ出す）。
 % しおり（PDF の目次）では、空白は空白にし、ほかは何もしない
 \definecolor{reportmdinlinecodebg}{HTML}{E6E6E6}
@@ -324,7 +359,7 @@
 \newcommand{\reportmdinline@open}{\setbox\reportmdinlinebox\hbox\bgroup}
 \newcommand{\reportmdinline@put}{\ht\reportmdinlinebox\reportmdinline@ht\dp\reportmdinlinebox\reportmdinline@dp\hbox{\kern-.2pt{\color{reportmdinlinecodebg}\reportmdinline@rule{\dimexpr\wd\reportmdinlinebox+.4pt\relax}}\kern-\dimexpr\wd\reportmdinlinebox+.2pt\relax\box\reportmdinlinebox}}
 \DeclareRobustCommand{\reportmdinlinecodestart}{\leavevmode\begingroup\setbox\z@\hbox{\ttfamily Ag}\reportmdinline@ht\ht\z@\reportmdinline@dp\dp\z@\reportmdinline@n\z@\reportmdinline@open\hspace{1pt}}
-\DeclareRobustCommand{\reportmdinlinecodespace}{\egroup\ifdim\wd\reportmdinlinebox>\z@\reportmdinline@put\reportmdinline@n\z@\else\unskip\fi\advance\reportmdinline@n\@ne\settowidth\reportmdinline@sp{\ttfamily\ }\cleaders\hbox to.4pt{{\color{reportmdinlinecodebg}\reportmdinline@rule{.4pt}}}\hskip\reportmdinline@n\reportmdinline@sp plus\reportmdinline@n\fontdimen3\font minus\reportmdinline@n\fontdimen4\font\relax\reportmdinline@open}
+\DeclareRobustCommand{\reportmdinlinecodespace}{\egroup\ifdim\wd\reportmdinlinebox>\z@\reportmdinline@put\reportmdinline@n\z@\else\unskip\ifnum\reportmdinline@n>\@ne\unskip\unskip\unskip\unskip\fi\fi\advance\reportmdinline@n\@ne\settowidth\reportmdinline@sp{\ttfamily\ }\reportmd@inlinespaces\reportmdinline@n{\cleaders\hbox to.4pt{{\color{reportmdinlinecodebg}\reportmdinline@rule{.4pt}}}\hskip\reportmdinline@n\reportmdinline@sp plus\reportmdinline@n\fontdimen3\font minus\reportmdinline@n\fontdimen4\font}\reportmdinline@open}
 \DeclareRobustCommand{\reportmdinlinecodeend}{\hspace{1pt}\egroup\reportmdinline@put\endgroup}
 \makeatother
 \AtBeginDocument{\ifdefined\pdfstringdefDisableCommands\pdfstringdefDisableCommands{\let\reportmdinlinecodestart\relax\let\reportmdinlinecodespace\space\let\reportmdinlinecodeend\relax}\fi}
