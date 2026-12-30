@@ -288,7 +288,7 @@ func TestPreambleActualText(t *testing.T) {
 			if strings.Contains(got, `\XeTeXgenerateactualtext=1`) {
 				t.Errorf("文書全体で ActualText を有効にしない:\n%s", got)
 			}
-			for _, want := range []string{`\reportmd@actualtext{\-}`, `\reportmd@actualtext{\|}`} {
+			for _, want := range []string{`\reportmd@actualtext{\hbox{}}{\-}`, `\reportmd@actualtext{\kern\z@}{\|}`} {
 				if !strings.Contains(got, want) {
 					t.Errorf("%s がない:\n%s", want, got)
 				}

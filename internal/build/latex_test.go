@@ -1720,16 +1720,48 @@ func TestPDFSharedGlyphTextAsWritten(t *testing.T) {
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext が見つかりません")
 	}
-	pdf := buildPDF(t, "# 見出し-a\\_b\n\n10〜20\n\nfile\\_name\n\nx\\~y\n\n文中の `a①b` です。\n\n```\n①②⑩❶〜…逸脱\n```\n", config.Default())
+	pdf := buildPDF(t, "# 見出し-a\\_b\n\n10〜20\n\nfile\\_name\n\nx\\~y\n\nx‑y\n\n文中の `a①b` です。\n\n```\n①②⑩❶〜…逸脱⓪➡∕\n```\n", config.Default())
 	out, err := exec.Command("pdftotext", "-enc", "UTF-8", pdf, "-").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.ReplaceAll(string(out), " ", "")
-	for _, want := range []string{"見出し-a_b", "10〜20", "file_name", "x~y", "a①b", "①②⑩❶〜…逸脱"} {
+	for _, want := range []string{"見出し-a_b", "10〜20", "file_name", "x~y", "a①b", "①②⑩❶〜…逸脱⓪➡∕", "x‑y"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q が取り出せない:\n%s", want, got)
 		}
+	}
+}
+
+// 欧文の折り返しは、ActualText を付けても変えない。ハイフン付きの語は元の「-」の所でだけ折り返す。
+func TestPDFHyphenation(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	const n = 60
+	words := strings.TrimSpace(strings.Repeat("command-line considerable a internationalization-ready of considerable ", n))
+	for name, text := range map[string]string{
+		"本文": words, "リスト": "- " + words, "引用": "> " + words, "脚注": "本文[^1]\n\n[^1]: " + words,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pdf := buildPDF(t, text+"\n", config.Default())
+			out, err := exec.Command("pdftotext", "-layout", "-enc", "UTF-8", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(out)
+			for _, word := range []string{"command-", "internationalization-"} {
+				if c := strings.Count(got, word); c != n {
+					t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, n, c, got)
+				}
+			}
+			for _, actual := range pdfActualTexts(t, pdf) {
+				if actual != "-" {
+					t.Fatalf("ActualText は「-」だけに付ける: %q", actual)
+				}
+			}
+		})
 	}
 }
 
