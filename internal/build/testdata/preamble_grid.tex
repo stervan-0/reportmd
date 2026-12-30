@@ -6,9 +6,34 @@
 \setCJKmainfont{IPAexMincho}[AutoFakeBold=2.5]
 \setmonofont{Noto Sans Mono CJK JP}
 \setCJKmonofont{Noto Sans Mono CJK JP}
-% PDF からコピーした文字を、書いたとおりにする。等幅フォントが「-」と「‑」、「|」と「￨」のように
-% 別の文字に同じ字形を使っていても、字形ごとに元の文字（ActualText）を PDF に書いておく
-\XeTeXgenerateactualtext=1
+% PDF からコピーした文字を、書いたとおりにする。フォントは「-」と「‑」、「|」と「￨」のように、別の文字に同じ字形を
+% 使うことがあるので、そのような文字（既定のフォントで調べたもの）にだけ、1文字ずつ元の文字（ActualText）を PDF に書く。
+% 文書全体で有効にすると、英単語ごとに1つの ActualText になり、範囲選択の色が文字とずれる。
+\makeatletter
+% 欧文として組む文字：\reportmd@actualtext{文字}{同じ種類の文字の並び} は、元の文字クラスの動作（xeCJK のアキなど）を引き継ぎ、
+% 前後の文字との間で ActualText を切り替えるクラスを作る。\kern は、前後の文字と1つの語にまとめられるのを防ぐ
+\newcommand{\reportmd@actualtextpair}[1]{%
+  \XeTeXinterchartoks#1\reportmd@class=\expandafter{\the\XeTeXinterchartoks#1\reportmd@base\kern\z@\XeTeXgenerateactualtext\@ne}%
+  \toks@=\expandafter{\the\XeTeXinterchartoks\reportmd@base#1}%
+  \edef\reportmd@next{\XeTeXinterchartoks\reportmd@class#1={\XeTeXgenerateactualtext\z@\kern\z@\the\toks@}}\reportmd@next}
+\newcommand{\reportmd@actualtext}[2]{%
+  \chardef\reportmd@base=\XeTeXcharclass`#1\relax
+  \newXeTeXintercharclass\reportmd@class
+  \count@\z@
+  \loop\reportmd@actualtextpair\count@\advance\count@\@ne\ifnum\count@<\reportmd@class\repeat
+  \reportmd@actualtextpair\e@alloc@intercharclass@top
+  \@tfor\reportmd@char:=#1#2\do{\XeTeXcharclass\expandafter`\reportmd@char=\reportmd@class}}
+% xeCJK は本文の始まりで、自分の知らないクラスの動作を書き換えるので、その後で作る
+\AddToHook{begindocument/end}{%
+  \reportmd@actualtext{\-}{}%
+  \reportmd@actualtext{\`}{}%
+  \reportmd@actualtext{\|}{\_\~¨¯´¸‐①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿}%
+  \XeTeXinterchartoks\reportmd@class\reportmd@class={\kern\z@}}% 「||」も1文字ずつにする（「--」は、本文で「–」になるので分けない）
+% 和文として組む文字：xeCJK が1文字ずつ組む命令で切り替える（文字の後ろに命令を置くと、次の文字との間のアキが変わる）
+\@tfor\reportmd@char:=〜…·逸朓\do{\@namedef{reportmd@actualtext@\reportmd@char}{}}
+\renewcommand{\CJKsymbol}[1]{\XeTeXgenerateactualtext\ifcsname reportmd@actualtext@\detokenize{#1}\endcsname\@ne\else\z@\fi#1}
+\renewcommand{\CJKpunctsymbol}{\CJKsymbol}
+\makeatother
 % コード（等幅）の中では、欧文と和文のあいだにアキを入れない（mcp__名前__ツール のような名前を、書いたとおりに出す）
 \NewCommandCopy{\reportmdttfamily}{\ttfamily}
 \DeclareRobustCommand{\ttfamily}{\reportmdttfamily\xeCJKsetup{CJKecglue={}}}

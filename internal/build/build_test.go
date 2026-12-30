@@ -279,14 +279,19 @@ func TestPreambleHeadingRules(t *testing.T) {
 	}
 }
 
-// PDF からコピーしたコードが、書いたとおりの文字になるようにする（issue #25）。
-// 既定の等幅フォントは「-」と「‑」（U+2011）、「|」と「￨」（U+FFE8）に同じ字形を使うので、
-// 字形ごとに元の文字（ActualText）を PDF に書く。
+// PDF からコピーした文字が書いたとおりになるよう、別の文字と字形を共有する文字に、元の文字（ActualText）を付ける（issue #25）。
+// 文書全体で有効にすると、英単語ごとの ActualText になって範囲選択の色がずれるので、その文字だけにする（issue #37）。
 func TestPreambleActualText(t *testing.T) {
 	for _, name := range goldenCases {
 		t.Run(name, func(t *testing.T) {
-			if got := Preamble(loadCase(t, name)); !strings.Contains(got, `\XeTeXgenerateactualtext=1`) {
-				t.Errorf("\\XeTeXgenerateactualtext=1 がない:\n%s", got)
+			got := Preamble(loadCase(t, name))
+			if strings.Contains(got, `\XeTeXgenerateactualtext=1`) {
+				t.Errorf("文書全体で ActualText を有効にしない:\n%s", got)
+			}
+			for _, want := range []string{`\reportmd@actualtext{\-}`, `\reportmd@actualtext{\|}`} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s がない:\n%s", want, got)
+				}
 			}
 		})
 	}
