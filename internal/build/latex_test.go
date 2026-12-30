@@ -1746,14 +1746,21 @@ func TestPDFWrappedCodeDrawsBreakSymbols(t *testing.T) {
 // 記号の図形を候補ごとに作ると、250行ほどでビルドに失敗していた
 func TestPDFManyWrappedCodeLines(t *testing.T) {
 	latexReady(t)
-	var code strings.Builder
-	for i := range 400 {
-		fmt.Fprintf(&code, "def func_%03d(argument_one, argument_two, argument_three): return argument_one + argument_two * %03d\n", i, i)
+	code := func(lines, terms int) string {
+		var b strings.Builder
+		for i := range lines {
+			fmt.Fprintf(&b, "def func_%03d(argument_one, argument_two): return argument_one%s\n", i, strings.Repeat(" + argument_two * 10", terms))
+		}
+		return b.String()
 	}
-	for name, lang := range map[string]string{"色なし": "", "色あり": "python"} {
+	for name, c := range map[string][2]string{
+		"色なし・400行": {"", code(400, 2)},
+		"色あり・400行": {"python", code(400, 2)},
+		"色あり・約7万字": {"python", code(330, 8)},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			buildPDF(t, "```"+lang+"\n"+code.String()+"```\n", config.Default())
+			buildPDF(t, "```"+c[0]+"\n"+c[1]+"```\n", config.Default())
 		})
 	}
 }
