@@ -289,7 +289,7 @@
 \newenvironment{reportmdsavecode}[1]{\def\FVB@Verbatim{\global\expandafter\let\csname reportmd@codeoptions#1\endcsname\FV@KeyValues\FVB@SaveVerbatim{reportmd#1}}\let\FVE@Verbatim\FVE@SaveVerbatim}{}
 \newcommand{\reportmdusecode}[1]{\expandafter\let\expandafter\FV@KeyValues\csname reportmd@codeoptions#1\endcsname\FVC@UseVerbatim{reportmd#1}}
 \makeatother
-% 折り返しの記号（続きの行の先頭の ↪、空白以外で折り返した行末の ⌋。「-」のすぐ後ろには付かない）は、文字ではなく図形として描き、PDF から
+% 折り返しの記号（続きの行の先頭の ↪、空白以外で折り返した行末の ⌋。「-」や和文の約物のすぐ後ろでは付かないことがある）は、文字ではなく図形として描き、PDF から
 % コピーした文字に入らないようにする（ActualText を読まない PDF ビューアでも効く）。大きさと位置は、fvextra の既定の記号と同じ。
 % \reportmd@breaksymbol{記号}{形の高さ}{形}：記号と同じ大きさの空の箱に、形を箱の高さに合わせて描く。形は
 % Latin Modern Math の字形の輪郭（下端を 0 とする）。\special の中の長さの単位は bp（1pt = 0.99626bp）
@@ -305,7 +305,11 @@
   256 560 c 216 560 l 128 560 56 488 56 400 c 56 312 128 240 216 240 c 842 240 l 812 220 786 196 764 168 c 731 %
   126 708 77 698 24 c 698 23 697 21 697 20 c 697 9 706 0 717 0 c 727 0 735 7 737 16 c 746 63 767 107 795 143 c %
   831 188 875 228 932 247 c 937 249 941 254 941 260 c h}}
-\renewcommand{\FancyVerbBreakAnywhereSymbolPre}{\hbox{\,\footnotesize\reportmd@breaksymbol{_\rfloor}{1000}{%
+% ⌋ は、折り返しの候補（すべての文字の間）ごとに要るので、箱をコードブロックごとに1回だけ作り、\copy で置く
+% （\copy なら \special の中身が共有される。候補ごとに作ると、長いコードで TeX のメモリーが足りなくなる）
+\newsavebox\reportmd@breakbox
+\renewcommand{\FancyVerbBreakAnywhereSymbolPre}{\copy\reportmd@breakbox}
+\g@addto@macro\FV@BreakLinesIndentationHook{\setbox\reportmd@breakbox\hbox{\,\footnotesize\reportmd@breaksymbol{_\rfloor}{1000}{%
   270 0 m 270 980 l 270 991 261 1000 250 1000 c 239 1000 230 991 230 980 c 230 40 l 48 40 l 37 40 28 31 28 20 c %
   28 9 37 0 48 0 c h}}}
 % 行末に「-」が来ると、PDF ビューアが単語の途中のハイフンとみなし、コピーした文字から除くことがある。そこで「-」の
@@ -326,12 +330,20 @@
 \newcommand{\reportmd@afterhyphen}[1]{\relax\ifnum\lastpenalty=9999 \else\ifreportmd@hyphen\penalty9999 \else#1\fi\fi}
 \let\reportmd@anywherebreak\FancyVerbBreakAnywhereBreak
 \renewcommand{\FancyVerbBreakAnywhereBreak}{\reportmd@afterhyphen\reportmd@anywherebreak}
-% fvextra の定義に、空白の前の \reportmd@afterhyphen と、文字の前で印を消す処理を加えたもの
+% 結合文字（アクセント、濁点・半濁点、異体字セレクターなど）なら \if@tempswa を偽にする（前の文字から離すと、字形が崩れる）
+\newcommand{\reportmd@ifcombining}[1]{\@tempswatrue\@tempcnta\expandafter`\string#1\relax
+  \reportmd@notin{"0300}{"036F}\reportmd@notin{"200C}{"200D}\reportmd@notin{"20D0}{"20FF}%
+  \reportmd@notin{"3099}{"309A}\reportmd@notin{"FE00}{"FE0F}\reportmd@notin{"E0100}{"E01EF}}
+\newcommand{\reportmd@notin}[2]{\ifnum\@tempcnta<#1 \else\ifnum\@tempcnta>#2 \else\@tempswafalse\fi\fi}
+% fvextra の定義に、結合文字の扱いと、空白の前の \reportmd@afterhyphen と、文字の前で印を消す処理を加えたもの
 \def\FV@Break@AnyToken#1{%
   \ifx\FV@FVSpaceToken#1\FV@BreakBuffer@Append{\reportmd@afterhyphen{}\global\reportmd@hyphenfalse}%
   \else
-    \ifx\FV@LastToken\FV@FVSpaceToken\else\FV@BreakBuffer@Append{\FancyVerbBreakAnywhereBreak}\fi
-    \ifcat\relax\noexpand#1\else\FV@BreakBuffer@Append{\global\reportmd@hyphenfalse}\fi
+    \ifcat\relax\noexpand#1\@tempswatrue\else\reportmd@ifcombining#1\fi
+    \if@tempswa
+      \ifx\FV@LastToken\FV@FVSpaceToken\else\FV@BreakBuffer@Append{\FancyVerbBreakAnywhereBreak}\fi
+      \ifcat\relax\noexpand#1\else\FV@BreakBuffer@Append{\global\reportmd@hyphenfalse}\fi
+    \fi
   \fi
   \let\FV@LastToken=#1\FV@BreakBuffer@Append{#1}\FV@Break@Scan}
 \makeatother

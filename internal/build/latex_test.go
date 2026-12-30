@@ -1742,6 +1742,52 @@ func TestPDFWrappedCodeDrawsBreakSymbols(t *testing.T) {
 	}
 }
 
+// 折り返す行が多くても、TeX のメモリーを使い切らない（issue #27）。折り返しの候補はすべての文字の間に入るので、
+// 記号の図形を候補ごとに作ると、250行ほどでビルドに失敗していた
+func TestPDFManyWrappedCodeLines(t *testing.T) {
+	latexReady(t)
+	var code strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&code, "def func_%03d(argument_one, argument_two, argument_three): return argument_one + argument_two * %03d\n", i, i)
+	}
+	for name, lang := range map[string]string{"色なし": "", "色あり": "python"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			buildPDF(t, "```"+lang+"\n"+code.String()+"```\n", config.Default())
+		})
+	}
+}
+
+// 折り返す行でも、結合文字を前の文字から離さない（離すと、アクセントがずれるか、□になる）
+func TestPDFWrappedCodeKeepsCombiningCharacters(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	next := regexp.MustCompile(`xMin="([\d.]+)"[^>]*>NEXT<`)
+	for name, lang := range map[string]string{"色なし": "", "色あり": "python"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// 折り返さない行と折り返す行で、次の語（NEXT）の位置が同じになる（離れて □ になると、その幅だけ右へずれる）
+			line := "# " + strings.Repeat("a\u0308", 4) + " NEXT"
+			pdf := buildPDF(t, "```"+lang+"\n"+line+"\n"+line+strings.Repeat(" abc", 40)+"\n```\n", config.Default())
+			out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := next.FindAllStringSubmatch(string(out), -1)
+			if len(m) != 2 {
+				t.Fatalf("NEXT が2つあるはず:\n%.2000s", out)
+			}
+			want, _ := strconv.ParseFloat(m[0][1], 64)
+			got, _ := strconv.ParseFloat(m[1][1], 64)
+			if got > want+0.5 || got < want-0.5 {
+				t.Errorf("次の語の位置: %.1f（折り返さない行では %.1f）", got, want)
+			}
+		})
+	}
+}
+
 // 折り返しても、書いた「-」が消えない（issue #27）。行末に「-」が来ると、pdftotext や pdfium（Chrome）は、単語の途中の
 // ハイフンとみなして除くので、「-」のすぐ後ろでは、ほかに折り返せる所がないときしか折り返さない。
 func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
