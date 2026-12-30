@@ -1659,6 +1659,41 @@ func TestPDFCodeTextAsWritten(t *testing.T) {
 	}
 }
 
+// コードブロックの折り返しの記号（続きの行の先頭の「↪」、空白以外で折り返した行末の「⌋」）は、図形として描き、
+// PDF から取り出した文字に入れない（issue #27）。折り返した位置の改行は残る（docs/spec.md 5.5）。
+func TestPDFWrappedCodeOmitsBreakSymbols(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	spaces := "foo" + strings.Repeat(" option value", 10)
+	letters := "echo " + strings.Repeat(`"$A"`, 40)
+	kana := strings.Repeat("あいうえお", 15)
+	for name, lang := range map[string]string{"色なし": "", "色あり": "sh"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pdf := buildPDF(t, "```"+lang+"\n"+strings.Join([]string{spaces, letters, kana}, "\n")+"\n```\n", config.Default())
+			for _, args := range [][]string{{pdf, "-"}, {"-raw", pdf, "-"}} {
+				out, err := exec.Command("pdftotext", args...).Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := string(out)
+				for _, line := range []string{spaces, letters, kana} {
+					if strings.Contains(got, line) {
+						t.Errorf("折り返していない（確かめたい場面になっていない）: %q", line)
+					}
+				}
+				// 記号が入らず、改行（と、折り返した位置の空白）を除けば書いたとおりになる
+				want := strings.Join(strings.Fields(spaces+letters+kana), "")
+				if joined := strings.Join(strings.Fields(got), ""); !strings.Contains(joined, want) {
+					t.Errorf("折り返しの位置に、書いていない文字がある:\n%s", got)
+				}
+			}
+		})
+	}
+}
+
 // 脚注のある表がページの境目に来ても、体裁が崩れないこと。
 //   - 表の前で改ページされたときに、くり返し用の見出し行と下端の線を出さない
 //   - 表の終わりで脚注の文が次のページに続くときに、見出し行のないページができない

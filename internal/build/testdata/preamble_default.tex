@@ -285,6 +285,26 @@
 \newenvironment{reportmdsavecode}[1]{\def\FVB@Verbatim{\global\expandafter\let\csname reportmd@codeoptions#1\endcsname\FV@KeyValues\FVB@SaveVerbatim{reportmd#1}}\let\FVE@Verbatim\FVE@SaveVerbatim}{}
 \newcommand{\reportmdusecode}[1]{\expandafter\let\expandafter\FV@KeyValues\csname reportmd@codeoptions#1\endcsname\FVC@UseVerbatim{reportmd#1}}
 \makeatother
+% 折り返しの記号（続きの行の先頭の ↪、空白以外で折り返した行末の ⌋）は、文字ではなく図形として描き、PDF から
+% コピーした文字に入らないようにする（ActualText を読まない PDF ビューアでも効く）。大きさと位置は、fvextra の既定の記号と同じ。
+% \reportmd@breaksymbol{記号}{形の高さ}{形}：記号と同じ大きさの空の箱に、形を箱の高さに合わせて描く。形は
+% Latin Modern Math の字形の輪郭（下端を 0 とする）。\special の中の長さの単位は bp（1pt = 0.99626bp）
+\makeatletter
+\newcommand{\reportmd@breaksymbol}[3]{\begingroup\setbox\z@\hbox{\ensuremath{#1}}%
+  \dimen@=\dimexpr(\ht\z@+\dp\z@)*99626/(#2*10000)\relax\edef\reportmd@scale{\strip@pt\dimen@}%
+  \hbox to\wd\z@{\vrule\@width\z@\@height\ht\z@\@depth\dp\z@
+    \lower\dp\z@\hbox{\special{pdf:content .1 0 0 .1 0 0 cm \reportmd@scale\space 0 0 \reportmd@scale\space 0 0 cm #3 f}}\hss}\endgroup}
+\renewcommand{\FancyVerbBreakSymbolLeft}{\tiny\reportmd@breaksymbol{\hookrightarrow}{560}{%
+  941 260 m 941 266 937 271 932 273 c 875 292 831 332 795 377 c 767 413 746 457 737 504 c 735 513 727 520 717 %
+  520 c 706 520 697 511 697 500 c 697 499 698 497 698 496 c 708 443 731 394 764 352 c 786 324 812 300 842 280 c %
+  216 280 l 150 280 96 334 96 400 c 96 466 150 520 216 520 c 256 520 l 267 520 276 529 276 540 c 276 551 267 560 %
+  256 560 c 216 560 l 128 560 56 488 56 400 c 56 312 128 240 216 240 c 842 240 l 812 220 786 196 764 168 c 731 %
+  126 708 77 698 24 c 698 23 697 21 697 20 c 697 9 706 0 717 0 c 727 0 735 7 737 16 c 746 63 767 107 795 143 c %
+  831 188 875 228 932 247 c 937 249 941 254 941 260 c h}}
+\renewcommand{\FancyVerbBreakAnywhereSymbolPre}{\hbox{\,\footnotesize\reportmd@breaksymbol{_\rfloor}{1000}{%
+  270 0 m 270 980 l 270 991 261 1000 250 1000 c 239 1000 230 991 230 980 c 230 40 l 48 40 l 37 40 28 31 28 20 c %
+  28 9 37 0 48 0 c h}}}
+\makeatother
 \definecolor{reportmdcodebg}{HTML}{F5F5F5}
 \definecolor{reportmdcodeborder}{HTML}{BFBFBF}
 \makeatletter
