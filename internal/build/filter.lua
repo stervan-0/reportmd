@@ -598,6 +598,71 @@ local function pptx_header(el)
   return el
 end
 
+-- しおり（PDF の目次）で、数式の命令の代わりに出す文字
+local bookmark_symbols = {
+  -- ギリシャ文字
+  alpha = 'α', beta = 'β', gamma = 'γ', delta = 'δ', epsilon = 'ε', varepsilon = 'ε', zeta = 'ζ', eta = 'η',
+  theta = 'θ', vartheta = 'θ', iota = 'ι', kappa = 'κ', lambda = 'λ', mu = 'μ', nu = 'ν', xi = 'ξ', pi = 'π',
+  rho = 'ρ', varrho = 'ρ', sigma = 'σ', tau = 'τ', upsilon = 'υ', phi = 'φ', varphi = 'φ', chi = 'χ', psi = 'ψ',
+  omega = 'ω', Gamma = 'Γ', Delta = 'Δ', Theta = 'Θ', Lambda = 'Λ', Xi = 'Ξ', Pi = 'Π', Sigma = 'Σ',
+  Upsilon = 'Υ', Phi = 'Φ', Psi = 'Ψ', Omega = 'Ω',
+  -- 演算・関係・矢印など
+  times = '×', div = '÷', pm = '±', mp = '∓', cdot = '·', circ = '∘', ast = '∗', star = '⋆', oplus = '⊕', otimes = '⊗',
+  ne = '≠', neq = '≠', le = '≤', leq = '≤', ge = '≥', geq = '≥', ll = '≪', gg = '≫', approx = '≈', equiv = '≡',
+  sim = '∼', simeq = '≃', cong = '≅', propto = '∝', ['in'] = '∈', notin = '∉', ni = '∋', subset = '⊂', supset = '⊃',
+  subseteq = '⊆', supseteq = '⊇', cap = '∩', cup = '∪', emptyset = '∅', varnothing = '∅', setminus = '∖',
+  forall = '∀', exists = '∃', neg = '¬', lnot = '¬', land = '∧', wedge = '∧', lor = '∨', vee = '∨',
+  perp = '⊥', parallel = '∥', mid = '|', angle = '∠', triangle = '△', infty = '∞', partial = '∂', nabla = '∇',
+  sum = '∑', prod = '∏', int = '∫', iint = '∬', oint = '∮', to = '→', rightarrow = '→', leftarrow = '←',
+  gets = '←', leftrightarrow = '↔', Rightarrow = '⇒', Leftarrow = '⇐', Leftrightarrow = '⇔', implies = '⇒',
+  iff = '⇔', mapsto = '↦', uparrow = '↑', downarrow = '↓', ldots = '…', dots = '…', cdots = '⋯',
+  prime = '′', degree = '°', ell = 'ℓ', hbar = 'ℏ', Re = 'ℜ', Im = 'ℑ', aleph = 'ℵ',
+  langle = '⟨', rangle = '⟩', lvert = '|', rvert = '|', lVert = '‖', rVert = '‖',
+  -- 空きと、括弧の大きさ
+  quad = ' ', qquad = ' ', left = '', right = '', displaystyle = '', limits = '', nolimits = '',
+}
+for name in ('sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim max min sup inf '
+    .. 'det dim ker deg gcd arg Pr'):gmatch('%a+') do
+  bookmark_symbols[name] = name
+end
+
+-- 書体を変えるだけの命令（中身だけを出す）
+local font_commands = {}
+for name in ('text textrm textbf textit textsf texttt mathrm mathbf mathit mathsf mathtt mathbb mathcal mathscr '
+    .. 'mathfrak mathnormal symbf symit symrm bm boldsymbol operatorname mbox'):gmatch('%a+') do
+  font_commands[name] = true
+end
+
+-- 数式を、しおりに出す文字にする（1 \times 2 -> 1 × 2）。表にない命令は、TeX の書き方のまま残す
+local function bookmark_math(tex)
+  local text, count = tex:gsub('\\(%a+)', bookmark_symbols), nil
+  repeat -- 入れ子（\mathbf{\mathit{A}}）は、外側から順に外す
+    count = 0
+    text = text:gsub('\\(%a+)%s*(%b{})', function(name, body)
+      if font_commands[name] then
+        count = count + 1
+        return body:sub(2, -2)
+      end
+    end)
+  until count == 0
+  text = text:gsub('\\[,:;> ]', ' '):gsub('\\!', ''):gsub('~', ' '):gsub('\\([%%&#$_])', '%1')
+  return (text:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', ''))
+end
+
+local function inline_latex(inline)
+  return (pandoc.write(pandoc.Pandoc({ pandoc.Plain({ inline }) }), 'latex'):gsub('%s+$', ''))
+end
+
+-- 番号なしの見出しの数式に、しおり用の文字を付ける。Pandoc は、番号なしの見出しを \addcontentsline で
+-- そのまましおりにも書くが、hyperref は \times などの記号（unicode-math が定義するもの）を文字にできず、
+-- エラーで止まる。番号つきの見出し（\section）には、Pandoc が、見出し全体のしおり用の文字を付ける。
+local function add_bookmark_math(el)
+  return el:walk({ Math = function(math)
+    return pandoc.RawInline('latex', '\\texorpdfstring{' .. inline_latex(math) .. '}{'
+      .. inline_latex(pandoc.Str(bookmark_math(math.text))) .. '}')
+  end })
+end
+
 local function convert_header(el)
   if FORMAT == 'pptx' then
     return pptx_header(el)
@@ -612,8 +677,11 @@ local function convert_header(el)
   end
   if not has_class(el, 'unnumbered') then
     el.classes:insert('unnumbered')
-    return el
   end
+  if FORMAT:match('latex') then
+    el = add_bookmark_math(el)
+  end
+  return el
 end
 
 -- ---------------------------------------------------------------------

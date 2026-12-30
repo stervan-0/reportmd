@@ -98,6 +98,13 @@ var filterCases = []filterCase{
 	{name: "標準の # は番号なし", rmd: "# a\n\n## b\n\n### c\n", format: "latex", has: []string{`\section*{a}`, `\subsection*{b}`, `\subsubsection*{c}`}},
 	{name: "見出しのインライン書式", rmd: "#1 **太字**と$x^2$\n", format: "latex", has: []string{`\textbf{太字}`, `\(x^2\)`}},
 
+	{name: "番号なしの見出しの数式は、しおり用の文字を付ける", rmd: "# 大きさ $1 \\times 2$ の*$\\alpha$*\n", format: "latex",
+		has: []string{`\addcontentsline{toc}{section}{大きさ \texorpdfstring{\(1 \times 2\)}{1 × 2} の\emph{\texorpdfstring{\(\alpha\)}{α}}}`}},
+	{name: "しおり用の文字：書体・空き・関数の命令は外し、ほかは TeX のまま", rmd: "## $\\mathrm{H_2O}$、$\\text{最大}\\,x$、$\\sin\\theta$、$\\left(\\mathbf{\\mathit{A}}\\right)$、$\\frac{1}{2}$、$50\\%$、$\\foo\\in\\mathbb{R}$\n", format: "latex",
+		has: []string{`{H\_2O}`, `{最大 x}`, `{sinθ}`, `{(A)}`, `{\textbackslash frac\{1\}\{2\}}`, `{50\%}`, `{\textbackslash foo∈R}`}},
+	{name: "番号つきの見出しの数式は変えない（Pandoc がしおり用の文字を付ける）", rmd: "#1 $1 \\times 2$\n", format: "latex", has: []string{`\section{\texorpdfstring{\(1 \times 2\)}{1 \textbackslash times 2}}`}},
+	{name: "HTML の番号なしの見出しの数式は変えない", rmd: "# $1 \\times 2$\n", format: "html", hasNot: []string{"texorpdfstring"}},
+
 	// タイトルと著者
 	{name: "タイトルは本文に出さない", rmd: "---\ntitle: 題名\nauthor: 著者\n---\n\n本文\n", format: "latex", hasNot: []string{`\maketitle`}},
 	{name: "対応外のメタデータは反映しない", rmd: "---\ntitle: a\nheader-includes: XYZHEADER\n---\n\n本文\n", format: "latex", hasNot: []string{"XYZHEADER"}},
