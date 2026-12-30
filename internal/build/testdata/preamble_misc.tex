@@ -28,7 +28,10 @@
   \reportmd@actualtext{\-}{}%
   \reportmd@actualtext{\`}{}%
   \reportmd@actualtext{\|}{\_\~¨¯´¸‐①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿}%
-  \XeTeXinterchartoks\reportmd@class\reportmd@class={\kern\z@}}% 「||」も1文字ずつにする（「--」は、本文で「–」になるので分けない）
+  \XeTeXinterchartoks\reportmd@class\reportmd@class={\kern\z@}% 「||」も1文字ずつにする（「--」は、本文で「–」になるので分けない）
+  % 本文の「…」（Pandoc が \ldots にする）は、xeCJK が文字クラスを使わずに組むので、命令で切り替える
+  \expandafter\let\expandafter\reportmd@ellipsis\csname TU\string\textellipsis\endcsname
+  \protected\@namedef{TU\string\textellipsis}{\begingroup\kern\z@\XeTeXgenerateactualtext\@ne\reportmd@ellipsis\kern\z@\endgroup}}
 % 和文として組む文字：xeCJK が1文字ずつ組む命令で切り替える（文字の後ろに命令を置くと、次の文字との間のアキが変わる）
 \@tfor\reportmd@char:=〜…·逸朓\do{\@namedef{reportmd@actualtext@\reportmd@char}{}}
 \renewcommand{\CJKsymbol}[1]{\XeTeXgenerateactualtext\ifcsname reportmd@actualtext@\detokenize{#1}\endcsname\@ne\else\z@\fi#1}

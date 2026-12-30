@@ -1733,6 +1733,30 @@ func TestPDFSharedGlyphTextAsWritten(t *testing.T) {
 	}
 }
 
+// 本文の「…」は、Pandoc が \ldots にする。本文が Noto Serif CJK JP のように「…」と「⋯」で字形を共有するフォントでも、書いたとおりになる。
+func TestPDFEllipsisAsWritten(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	cfg := config.Default()
+	cfg.Font.Main = "Noto Serif CJK JP"
+	if CheckFonts(cfg) != nil {
+		t.Skip("フォントがありません: " + cfg.Font.Main)
+	}
+	pdf := buildPDF(t, "待つ…と wait…more\n", cfg)
+	out, err := exec.Command("pdftotext", "-enc", "UTF-8", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.ReplaceAll(string(out), " ", ""); !strings.Contains(got, "待つ…とwait…more") {
+		t.Errorf("「…」が取り出せない:\n%s", got)
+	}
+	if got := pdfActualTexts(t, pdf); !reflect.DeepEqual(got, []string{"…", "…"}) {
+		t.Errorf("ActualText は「…」に1文字ずつ付ける: %q", got)
+	}
+}
+
 // ActualText を付ける文字の前後のアキ（和文との間など）は、付けないときと同じにする。
 func TestActualTextKeepsSpacing(t *testing.T) {
 	latexReady(t)
