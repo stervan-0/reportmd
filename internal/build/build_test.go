@@ -209,6 +209,8 @@ func TestPreambleCode(t *testing.T) {
 				`\cleaders\hbox to.4pt{{\color{reportmdinlinecodebg}\reportmdinline@rule{.4pt}}}\hskip\reportmdinline@n\reportmdinline@sp plus\reportmdinline@n\fontdimen3\font minus\reportmdinline@n\fontdimen4\font`,
 				// 続く空白は1つの leaders にまとめる
 				`\reportmdinline@put\reportmdinline@n\z@\else\unskip\ifnum\reportmdinline@n>\@ne\unskip\unskip\unskip\unskip\fi\fi\advance\reportmdinline@n\@ne`,
+				// 1個だけの空白には、コピーのための範囲（ActualText）を付けない（選択の範囲を余計に分けないため）
+				`\newcommand{\reportmd@verbspaceput}{\ifnum\reportmd@spaces>\@ne\hbox to\z@{`,
 				`\DeclareRobustCommand{\reportmdinlinecodeend}`, `{\color{reportmdinlinecodebg}\reportmdinline@rule{`,
 				`\let\reportmdinlinecodespace\space`,
 				// 文中のコードの背景は、コードブロックの背景を少し濃くした色

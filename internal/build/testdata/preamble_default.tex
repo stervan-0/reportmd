@@ -312,13 +312,14 @@
 \newcommand{\reportmd@spanend}{\special{pdf:code EMC}}
 \newcommand{\reportmd@spaceglyphs}[1]{{\XeTeXinterchartokenstate\z@\XeTeXgenerateactualtext\z@\reportmd@repeat{#1}{\char32 }}}
 % コードブロックと言語名付きの文中のコード（fvextra の \FV@Space）：続く空白を数え、元の空白の前に、幅 0 の箱に入れた範囲を
-% 重ねる。元の空白はそのまま置くので、折り返しの位置は変わらない
+% 重ねる。元の空白はそのまま置くので、折り返しの位置は変わらない。1個だけの空白には付けない（poppler は読み飛ばし、
+% 選択の範囲が余計に分かれる）
 \newcount\reportmd@spaces
 \newcommand{\reportmd@verbspace}{\reportmd@spaces\@ne\reportmd@verbspacepeek}
 \newcommand{\reportmd@verbspacepeek}{\futurelet\reportmd@next\reportmd@verbspacenext}
 \newcommand{\reportmd@verbspacenext}{\ifx\reportmd@next\FV@FVSpaceToken\expandafter\reportmd@verbspaceeat\else\expandafter\reportmd@verbspaceput\fi}
 \newcommand{\reportmd@verbspaceeat}[1]{\advance\reportmd@spaces\@ne\reportmd@verbspacepeek}
-\newcommand{\reportmd@verbspaceput}{\hbox to\z@{\reportmd@spanbegin\reportmd@spaces\reportmd@spaceglyphs\reportmd@spaces\reportmd@spanend\hss}%
+\newcommand{\reportmd@verbspaceput}{\ifnum\reportmd@spaces>\@ne\hbox to\z@{\reportmd@spanbegin\reportmd@spaces\reportmd@spaceglyphs\reportmd@spaces\reportmd@spanend\hss}\fi
   \reportmd@repeat\reportmd@spaces\reportmd@origspace}
 \g@addto@macro\FV@FormattingPrep@PreHook{\let\reportmd@origspace\FV@Space\let\FV@Space\reportmd@verbspace}
 % 文中のコード：空白 #1 個分のグルー #2（伸び縮みし、そこで折り返せる）の両端に、範囲の始まりと終わりを、幅が決まった
