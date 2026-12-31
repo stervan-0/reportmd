@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -1656,6 +1657,215 @@ func TestPDFCodeTextAsWritten(t *testing.T) {
 		if strings.Contains(got, bad) {
 			t.Errorf("%U が含まれる:\n%s", []rune(bad)[0], got)
 		}
+	}
+}
+
+// コードブロックの折り返しの記号（続きの行の先頭の「↪」、空白以外で折り返した行末の「⌋」）は、図形として描き、
+// PDF から取り出した文字に入れない（issue #27）。折り返した位置の改行は残る（docs/spec.md 5.5）。
+func TestPDFWrappedCodeOmitsBreakSymbols(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	spaces := "foo" + strings.Repeat(" option value", 10)
+	letters := "echo " + strings.Repeat(`"$A"`, 40)
+	kana := strings.Repeat("あいうえお", 15)
+	for name, lang := range map[string]string{"色なし": "", "色あり": "sh"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pdf := buildPDF(t, "```"+lang+"\n"+strings.Join([]string{spaces, letters, kana}, "\n")+"\n```\n", config.Default())
+			for _, args := range [][]string{{pdf, "-"}, {"-raw", pdf, "-"}} {
+				out, err := exec.Command("pdftotext", args...).Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := string(out)
+				for _, line := range []string{spaces, letters, kana} {
+					if strings.Contains(got, line) {
+						t.Errorf("折り返していない（確かめたい場面になっていない）: %q", line)
+					}
+				}
+				// 記号が入らず、改行（と、折り返した位置の空白）を除けば書いたとおりになる
+				want := strings.Join(strings.Fields(spaces+letters+kana), "")
+				if joined := strings.Join(strings.Fields(got), ""); !strings.Contains(joined, want) {
+					t.Errorf("折り返しの位置に、書いていない文字がある:\n%s", got)
+				}
+			}
+		})
+	}
+}
+
+// 折り返しの記号は、文字として取り出せなくても、紙面には描かれている（issue #27）
+func TestPDFWrappedCodeDrawsBreakSymbols(t *testing.T) {
+	latexReady(t)
+	for _, tool := range []string{"pdftotext", "pdftoppm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " がありません")
+		}
+	}
+	cfg := config.Default()
+	cfg.Code.Background, cfg.Code.Border = false, false
+	pdf := buildPDF(t, "```\n"+strings.Repeat("abcdefghij", 15)+"\n```\n", cfg)
+	out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var box [][4]float64 // 1行目と2行目の xMin, yMin, xMax, yMax（pt）
+	for _, m := range regexp.MustCompile(`xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">[a-j]{20,}<`).FindAllStringSubmatch(string(out), -1) {
+		var b [4]float64
+		for i := range b {
+			b[i], _ = strconv.ParseFloat(m[i+1], 64)
+		}
+		box = append(box, b)
+	}
+	if len(box) != 2 {
+		t.Fatalf("2行に折り返すはず: %v\n%s", box, out)
+	}
+	// 範囲（pt）の中の黒い点を囲む四角（288dpi＝1pt が4画素）。左・上・右・下を、範囲の左上からの pt で返す
+	dark := func(x0, y0, x1, y1 float64) (b [4]float64, ok bool) {
+		px := func(v float64) string { return strconv.Itoa(int(v * 4)) }
+		pgm, err := exec.Command("pdftoppm", "-r", "288", "-gray", "-x", px(x0), "-y", px(y0), "-W", px(x1-x0), "-H", px(y1-y0), pdf).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, pixels, found := bytes.Cut(pgm, []byte("\n255\n"))
+		width := int((x1 - x0) * 4)
+		if !found || len(pixels) != width*int((y1-y0)*4) {
+			t.Fatalf("画像を読めない: %.40q", pgm)
+		}
+		for i, v := range pixels {
+			if v >= 100 {
+				continue
+			}
+			x, y := float64(i%width)/4, float64(i/width)/4
+			if !ok {
+				b, ok = [4]float64{x, y, x, y}, true
+			}
+			b = [4]float64{min(b[0], x), min(b[1], y), max(b[2], x), max(b[3], y)}
+		}
+		return b, ok
+	}
+	// 位置は、fvextra の既定の記号（文字）を描いていたときと同じ
+	first, second := box[0], box[1]
+	for _, c := range []struct {
+		name           string
+		x0, y0, x1, y1 float64
+		want           [4]float64
+	}{
+		{"続きの行の先頭の「↪」", first[0], second[1], second[0] - 1, second[3], [4]float64{4, 5.25, 8.75, 8}},
+		{"行末の「⌋」", first[2] + 1, first[1], first[2] + 12, first[3] + 3, [4]float64{0.75, 5.5, 2, 12}},
+	} {
+		got, ok := dark(c.x0, c.y0, c.x1, c.y1)
+		if !ok {
+			t.Errorf("%s が描かれていない", c.name)
+			continue
+		}
+		for i := range got {
+			if got[i] < c.want[i]-0.6 || got[i] > c.want[i]+0.6 {
+				t.Errorf("%s の位置（左・上・右・下）: %.2f（%.2f のはず）", c.name, got, c.want)
+				break
+			}
+		}
+	}
+}
+
+// 折り返す行が多くても、TeX のメモリーを使い切らない（issue #27）。折り返しの候補はすべての文字の間に入るので、
+// 記号の図形を候補ごとに作ると、250行ほどでビルドに失敗していた
+func TestPDFManyWrappedCodeLines(t *testing.T) {
+	latexReady(t)
+	code := func(lines, terms int) string {
+		var b strings.Builder
+		for i := range lines {
+			fmt.Fprintf(&b, "def func_%03d(argument_one, argument_two): return argument_one%s\n", i, strings.Repeat(" + argument_two * 10", terms))
+		}
+		return b.String()
+	}
+	for name, c := range map[string][2]string{
+		"色なし・400行": {"", code(400, 2)},
+		"色あり・400行": {"python", code(400, 2)},
+		"色あり・約7万字": {"python", code(330, 8)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			buildPDF(t, "```"+c[0]+"\n"+c[1]+"```\n", config.Default())
+		})
+	}
+}
+
+// 折り返す行でも、結合文字を前の文字から離さない（離すと、アクセントがずれるか、□になる）
+func TestPDFWrappedCodeKeepsCombiningCharacters(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	next := regexp.MustCompile(`xMin="([\d.]+)"[^>]*>NEXT<`)
+	for name, lang := range map[string]string{"色なし": "", "色あり": "python"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// 折り返さない行と折り返す行で、次の語（NEXT）の位置が同じになる（離れて □ になると、その幅だけ右へずれる）
+			line := "# " + strings.Repeat("a\u0308", 4) + " NEXT"
+			pdf := buildPDF(t, "```"+lang+"\n"+line+"\n"+line+strings.Repeat(" abc", 40)+"\n```\n", config.Default())
+			out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := next.FindAllStringSubmatch(string(out), -1)
+			if len(m) != 2 {
+				t.Fatalf("NEXT が2つあるはず:\n%.2000s", out)
+			}
+			want, _ := strconv.ParseFloat(m[0][1], 64)
+			got, _ := strconv.ParseFloat(m[1][1], 64)
+			if got > want+0.5 || got < want-0.5 {
+				t.Errorf("次の語の位置: %.1f（折り返さない行では %.1f）", got, want)
+			}
+		})
+	}
+}
+
+// 折り返しても、書いた「-」が消えない（issue #27）。行末に「-」が来ると、pdftotext や pdfium（Chrome）は、単語の途中の
+// ハイフンとみなして除くので、「-」のすぐ後ろでは、ほかに折り返せる所がないときしか折り返さない。
+func TestPDFWrappedCodeKeepsHyphens(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	// 「-」がちょうど行末に来るものが含まれるよう、前の長さを1文字ずつ変える（1行には約94文字が入る）
+	var lines []string
+	for n := 86; n <= 94; n++ {
+		head := strings.Repeat("x", n-4)
+		lines = append(lines,
+			head+"--option-name=value"+strings.Repeat("z", 20),
+			head+" - -C dir",
+			`"$A"`+head[:n-10]+`"$B"-"$C"--"$D"`+strings.Repeat("z", 20))
+	}
+	// 英単語の並びにも、TeX のハイフネーションの「-」（書いていない文字）が入らない
+	lines = append(lines, strings.Repeat("a-b", 50), strings.Repeat("comment", 20), `s = "`+strings.Repeat("comment", 20)+`"`)
+	for name, lang := range map[string]string{"色なし": "", "色あり": "sh"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pdf := buildPDF(t, "```"+lang+"\n"+strings.Join(lines, "\n")+"\n"+strings.Repeat("-", 120)+"\n```\n", config.Default())
+			out, err := exec.Command("pdftotext", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(strings.Fields(string(out)), "")
+			for _, line := range lines {
+				if want := strings.Join(strings.Fields(line), ""); !strings.Contains(got, want) {
+					t.Errorf("書いたとおりに取り出せない: %q", line)
+				}
+			}
+			raw, err := exec.Command("pdftotext", "-raw", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 既定の動作は行末の「-」を除くので、足された「-」は -raw で調べる
+			if joined := strings.Join(strings.Fields(string(raw)), ""); strings.Count(joined, strings.Repeat("comment", 20)) != 2 {
+				t.Errorf("英単語の途中に「-」が入っている:\n%s", raw)
+			}
+			if strings.Contains(string(raw), strings.Repeat("-", 100)) {
+				t.Error("「-」だけの長い行を折り返していない")
+			}
+		})
 	}
 }
 
