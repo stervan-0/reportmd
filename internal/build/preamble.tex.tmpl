@@ -365,12 +365,16 @@
   \ifnum#1>\@ne\hskip-\reportmd@spacewd\cleaders\hbox to\reportmd@spacewd{\hss\ttfamily\reportmd@spaceglyphs\@ne\reportmd@spanend}\hskip\reportmd@spacewd\fi}
 {{- if not .CodeInlineBackground}}
 % 背景のない文中のコード（Pandoc の \texttt{a\ \ b}）：続く \ を数えて、上と同じ範囲を重ねる。最後の幅 0 のグルーは、
-% 次の \texttt が直前のグルーを普通のグルーに置き直して、leaders を消すのを防ぐ
+% 次の \textbf などが直前のグルーを普通のグルーに置き直して、leaders を消すのを防ぐ。\texttt の終わりの空白（次が、\texttt の
+% 終わりの \check@icr か }）には付けない（後の \item・\unskip などが leaders を消して、範囲の終わりだけがなくなるため）
 \newcommand{\reportmd@ttspace}{\reportmd@spaces\@ne\reportmd@ttspacepeek}
 \newcommand{\reportmd@ttspacepeek}{\futurelet\reportmd@next\reportmd@ttspacenext}
 \newcommand{\reportmd@ttspacenext}{\ifx\reportmd@next\reportmd@ttspace\expandafter\reportmd@ttspaceeat\else\expandafter\reportmd@ttspaceput\fi}
 \newcommand{\reportmd@ttspaceeat}[1]{\advance\reportmd@spaces\@ne\reportmd@ttspacepeek}
-\newcommand{\reportmd@ttspaceput}{\reportmd@inlinespaces\reportmd@spaces{\reportmd@repeat\reportmd@spaces\reportmd@ctrlspace}\ifnum\reportmd@spaces>\@ne\hskip\z@\fi}
+\newcommand{\reportmd@ttspaceput}{\@tempswatrue
+  \ifnum\reportmd@spaces>\@ne\else\@tempswafalse\fi\ifx\reportmd@next\check@icr\@tempswafalse\fi\ifx\reportmd@next\egroup\@tempswafalse\fi
+  \if@tempswa\reportmd@inlinespaces\reportmd@spaces{\reportmd@repeat\reportmd@spaces\reportmd@ctrlspace}\hskip\z@
+  \else\reportmd@repeat\reportmd@spaces\reportmd@ctrlspace\fi}
 \NewCommandCopy{\reportmd@texttt}{\texttt}
 \DeclareRobustCommand{\texttt}[1]{\reportmd@texttt{\let\ \reportmd@ttspace#1}}
 {{- end}}
