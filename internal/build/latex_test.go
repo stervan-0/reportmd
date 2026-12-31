@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -1720,25 +1721,51 @@ func TestPDFWrappedCodeDrawsBreakSymbols(t *testing.T) {
 	if len(box) != 2 {
 		t.Fatalf("2行に折り返すはず: %v\n%s", box, out)
 	}
-	// 範囲（pt）の中に黒い点があるか（288dpi＝1pt が4画素）
-	dark := func(x0, y0, x1, y1 float64) bool {
+	// 範囲（pt）の中の黒い点を囲む四角（288dpi＝1pt が4画素）。左・上・右・下を、範囲の左上からの pt で返す
+	dark := func(x0, y0, x1, y1 float64) (b [4]float64, ok bool) {
 		px := func(v float64) string { return strconv.Itoa(int(v * 4)) }
 		pgm, err := exec.Command("pdftoppm", "-r", "288", "-gray", "-x", px(x0), "-y", px(y0), "-W", px(x1-x0), "-H", px(y1-y0), pdf).Output()
 		if err != nil {
 			t.Fatal(err)
 		}
-		parts := strings.SplitN(string(pgm), "\n255\n", 2)
-		if len(parts) != 2 || parts[1] == "" {
+		_, pixels, found := bytes.Cut(pgm, []byte("\n255\n"))
+		width := int((x1 - x0) * 4)
+		if !found || len(pixels) != width*int((y1-y0)*4) {
 			t.Fatalf("画像を読めない: %.40q", pgm)
 		}
-		return strings.IndexFunc(parts[1], func(r rune) bool { return r < 100 }) >= 0
+		for i, v := range pixels {
+			if v >= 100 {
+				continue
+			}
+			x, y := float64(i%width)/4, float64(i/width)/4
+			if !ok {
+				b, ok = [4]float64{x, y, x, y}, true
+			}
+			b = [4]float64{min(b[0], x), min(b[1], y), max(b[2], x), max(b[3], y)}
+		}
+		return b, ok
 	}
+	// 位置は、fvextra の既定の記号（文字）を描いていたときと同じ
 	first, second := box[0], box[1]
-	if !dark(first[0], second[1], second[0]-1, second[3]) {
-		t.Error("続きの行の先頭の「↪」が描かれていない")
-	}
-	if !dark(first[2]+1, first[1], first[2]+12, first[3]) {
-		t.Error("行末の「⌋」が描かれていない")
+	for _, c := range []struct {
+		name           string
+		x0, y0, x1, y1 float64
+		want           [4]float64
+	}{
+		{"続きの行の先頭の「↪」", first[0], second[1], second[0] - 1, second[3], [4]float64{4, 5.25, 8.75, 8}},
+		{"行末の「⌋」", first[2] + 1, first[1], first[2] + 12, first[3] + 3, [4]float64{0.75, 5.5, 2, 12}},
+	} {
+		got, ok := dark(c.x0, c.y0, c.x1, c.y1)
+		if !ok {
+			t.Errorf("%s が描かれていない", c.name)
+			continue
+		}
+		for i := range got {
+			if got[i] < c.want[i]-0.6 || got[i] > c.want[i]+0.6 {
+				t.Errorf("%s の位置（左・上・右・下）: %.2f（%.2f のはず）", c.name, got, c.want)
+				break
+			}
+		}
 	}
 }
 
