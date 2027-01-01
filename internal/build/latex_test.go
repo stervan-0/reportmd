@@ -1733,7 +1733,7 @@ func TestPDFSharedGlyphTextAsWritten(t *testing.T) {
 	}
 }
 
-// 欧文の折り返しは、ActualText を付けても変えない。ハイフン付きの語は元の「-」の所でだけ折り返す。
+// 英単語は行末で分割せず、次の行に送る（行は右の余白にはみ出さない）。ハイフン付きの語は、元の「-」の所でだけ折り返す。
 func TestPDFHyphenation(t *testing.T) {
 	latexReady(t)
 	if _, err := exec.LookPath("pdftotext"); err != nil {
@@ -1751,9 +1751,19 @@ func TestPDFHyphenation(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := string(out)
-			for _, word := range []string{"command-", "internationalization-"} {
-				if c := strings.Count(got, word); c != n {
-					t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, n, c, got)
+			for word, want := range map[string]int{"command-": n, "internationalization-": n, "considerable": 2 * n} {
+				if c := strings.Count(got, word); c != want {
+					t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, want, c, got)
+				}
+			}
+			bbox, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			const right = 595.28 - 25*72/25.4 // A4 の幅から、既定の右の余白を引いた位置
+			for _, m := range regexp.MustCompile(`xMax="([0-9.]+)"[^>]*>([^<]*)<`).FindAllStringSubmatch(string(bbox), -1) {
+				if x, _ := strconv.ParseFloat(m[1], 64); x > right+3 { // 行末の「-」は、microtype が余白に少し出す
+					t.Errorf("%q が右の余白にはみ出した（%.1f > %.1f）", m[2], x, right)
 				}
 			}
 			for _, actual := range pdfActualTexts(t, pdf) {

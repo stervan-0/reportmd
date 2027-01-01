@@ -44,6 +44,9 @@
 \newlength{\reportmdchar}
 \setlength{\reportmdchar}{10.5pt}
 \setlength{\parindent}{10.5pt}
+% 英単語を行末で分割しない（「-」を入れず、単語ごと次の行に送る）。そのままでは収まらない段落だけ、単語の間を広げて、はみ出しを防ぐ
+\hyphenpenalty=10000
+\setlength{\emergencystretch}{10\reportmdchar}
 \linespread{1.5}
 \makeatletter
 \renewcommand\normalsize{\@setfontsize\normalsize{10.5pt}{12.6pt}}
