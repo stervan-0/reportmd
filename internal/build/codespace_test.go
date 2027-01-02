@@ -89,7 +89,9 @@ func TestCodeSpaceMarksAreBalanced(t *testing.T) {
 	text.WriteString("```python\n" + strings.Repeat("    x  =   "+strings.Repeat("long    word ", 12)+"\n", 60) + "```\n\n")
 	// 生の LaTeX：空白で終わる \texttt の後で、直前のグルーを取り除く命令が続く
 	text.WriteString("```{=latex}\n\\begin{itemize}\\item \\texttt{f\\ \\ }\\item \\texttt{\\ \\ }\\item x\\end{itemize}\n" +
-		"\\texttt{f\\ \\ }\\unskip\\unskip z \\texttt{a\\ \\ \\textbf{b}}\n\n\\begin{tabular}{|p{3cm}|r|}\\texttt{\\ \\ f\\ \\ }&\\texttt{\\ \\ f\\ \\ }\\\\\\end{tabular}\n```\n")
+		"\\texttt{f\\ \\ }\\unskip\\unskip z \\texttt{a\\ \\ \\textbf{b}}\n" +
+		"\\texttt{f\\ \\ \\relax}\\unskip\\unskip z \\texttt{f\\ \\ \\nocorr}\\unskip\\unskip z \\texttt{f\\ \\ {}}\\unskip\\unskip z \\texttt{{f\\ \\ }}\\unskip\\unskip z " +
+		"\\texttt{a\\ \\ \\textbf{f\\ \\ }}\\unskip\\unskip z\n\n\\begin{tabular}{|p{3cm}|r|}\\texttt{\\ \\ f\\ \\ }&\\texttt{\\ \\ f\\ \\ }\\\\\\end{tabular}\n```\n")
 	for _, background := range []bool{true, false} {
 		t.Run(fmt.Sprintf("背景 %v", background), func(t *testing.T) {
 			t.Parallel()
@@ -126,14 +128,22 @@ func TestCodeSpacesKeepLayout(t *testing.T) {
 					tt := func(s string) string { return `\texttt{a` + s + `b}` }
 					body.WriteString(check(fmt.Sprintf("texttt %d", n), tt(strings.Repeat(`\ `, n)), tt(x)))
 					// 空白で終わる \texttt の後の \unskip は、元の空白と同じように働く
-					end := func(s string) string { return `\texttt{f` + s + `}\unskip z` }
-					body.WriteString(check(fmt.Sprintf("texttt end %d", n), end(strings.Repeat(`\ `, n)), end(plain(n))))
+					// （後に何も出さない命令が続いても、入れ子の終わりでも同じ）
+					for i, form := range []string{`%s`, `%s\relax`, `%s\nocorr`, `%s{}`, `%s\@empty`, `{%s}`, `\textbf{%s}`, `\ \ \textbf{b%s}`} {
+						end := func(s string) string { return `\texttt{f` + fmt.Sprintf(form, s) + `}\unskip\unskip z` }
+						body.WriteString(check(fmt.Sprintf("texttt end %d-%d", n, i), end(strings.Repeat(`\ `, n)), end(plain(n))))
+					}
 					// 行の終わりの空白も、元の空白と同じように消える
 					line := func(s string) string {
 						return `\vbox{\hsize5cm\parindent\z@ c \texttt{f` + s + `}\linebreak c\par\setbox\z@\lastbox\unskip\unpenalty\global\setbox\@ne\lastbox}\unhbox\@ne`
 					}
 					body.WriteString(check(fmt.Sprintf("texttt line %d", n), line(strings.Repeat(`\ `, n)), line(plain(n))))
 				}
+			}
+			if !background {
+				// 続く空白のない \texttt は、元の \texttt のまま
+				body.WriteString(check("texttt blank", `b\texttt{ }c`, `b\reportmd@texttt{ }c`))
+				body.WriteString(`\setbox\z@\hbox{\texttt{\@tempswatrue a\ \ b\if@tempswa\else\errmessage{tempswa}\fi}}` + "\n")
 			}
 			body.WriteString("\\makeatother\n```\n\n本文\n")
 			buildCodeSpacePDF(t, body.String(), background)

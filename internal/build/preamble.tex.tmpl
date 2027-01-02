@@ -364,19 +364,21 @@
   #2\relax
   \ifnum#1>\@ne\hskip-\reportmd@spacewd\cleaders\hbox to\reportmd@spacewd{\hss\ttfamily\reportmd@spaceglyphs\@ne\reportmd@spanend}\hskip\reportmd@spacewd\fi}
 {{- if not .CodeInlineBackground}}
-% 背景のない文中のコード（Pandoc の \texttt{a\ \ b}）：続く \ を数えて、上と同じ範囲を重ねる。最後の幅 0 のグルーは、
-% 次の \textbf などが直前のグルーを普通のグルーに置き直して、leaders を消すのを防ぐ。\texttt の終わりの空白（次が、\texttt の
-% 終わりの \check@icr か }）には付けない（後の \item・\unskip などが leaders を消して、範囲の終わりだけがなくなるため）
+% 背景のない文中のコード（Pandoc の \texttt{a\ \ b}）：続く \ を数えて、上と同じ範囲を重ねる。引数にじかに続く \ がなければ、
+% 元の \texttt のまま。範囲の後ろには、目印のグルー（幅 0、伸び 1sp）を置く。次の \textbf などが、直前のグルーを普通のグルーに
+% 置き直して leaders を消すのも、これで防ぐ。\texttt の終わりに目印が残っていれば（空白で終わっていれば）、範囲を取り除いて
+% 元の空白に戻す（後の \item・\unskip などが leaders を消して、範囲の終わりだけがなくなるため）
 \newcommand{\reportmd@ttspace}{\reportmd@spaces\@ne\reportmd@ttspacepeek}
 \newcommand{\reportmd@ttspacepeek}{\futurelet\reportmd@next\reportmd@ttspacenext}
 \newcommand{\reportmd@ttspacenext}{\ifx\reportmd@next\reportmd@ttspace\expandafter\reportmd@ttspaceeat\else\expandafter\reportmd@ttspaceput\fi}
 \newcommand{\reportmd@ttspaceeat}[1]{\advance\reportmd@spaces\@ne\reportmd@ttspacepeek}
-\newcommand{\reportmd@ttspaceput}{\@tempswatrue
-  \ifnum\reportmd@spaces>\@ne\else\@tempswafalse\fi\ifx\reportmd@next\check@icr\@tempswafalse\fi\ifx\reportmd@next\egroup\@tempswafalse\fi
-  \if@tempswa\reportmd@inlinespaces\reportmd@spaces{\reportmd@repeat\reportmd@spaces\reportmd@ctrlspace}\hskip\z@
-  \else\reportmd@repeat\reportmd@spaces\reportmd@ctrlspace\fi}
+\newcommand{\reportmd@ttspaceput}{\reportmd@inlinespaces\reportmd@spaces{\reportmd@repeat\reportmd@spaces\reportmd@ctrlspace}%
+  \ifnum\reportmd@spaces>\@ne\xdef\reportmd@ttcount{\the\reportmd@spaces}\hskip\z@ plus1sp\relax\fi}
+% 取り除くグルーは、目印と、\reportmd@inlinespaces が重ねた4つと、空白の数
+% （\relax がないと、直前の語が組まれる前に条件が調べられて、途中の空白を終わりの空白と間違える）
+\newcommand{\reportmd@ttend}{\relax\ifdim\gluestretch\lastskip=1sp \reportmd@repeat{\reportmd@ttcount+5}{\unskip}\reportmd@repeat\reportmd@ttcount\reportmd@ctrlspace\fi}
 \NewCommandCopy{\reportmd@texttt}{\texttt}
-\DeclareRobustCommand{\texttt}[1]{\reportmd@texttt{\let\ \reportmd@ttspace#1}}
+\DeclareRobustCommand{\texttt}[1]{\csname tl_if_in:nnTF\endcsname{#1}{\ \ }{\reportmd@texttt{\let\ \reportmd@ttspace#1\reportmd@ttend}}{\reportmd@texttt{#1}}}
 {{- end}}
 \makeatother
 {{- if .CodeInlineBackground}}
