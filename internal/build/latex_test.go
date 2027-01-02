@@ -1901,3 +1901,60 @@ func TestTableInTableFootnote(t *testing.T) {
 		}
 	}
 }
+
+// コードからコピーした続く空白が、書いた数のまま取り出せる（コードブロックの行頭の字下げ・途中の桁そろえと、文中のコード）。
+// \XeTeXgenerateactualtext の有無によらないことも確かめる
+func TestCodeSpacesAreCopied(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext がありません")
+	}
+	block := "```\necho a    b  c\n  two\n        eight\n名前   値\n```\n\n" +
+		"```python\ndef f(x):\n    if x:\n        return  x   # 注\n```\n"
+	// 行そろえで伸びた空白でも、数が変わらない（1行に収まらない英文の、最後でない行に置く）
+	inline := "文中の `g    h` と `p  q   r` と `d   e`{.python} です。\n\n" +
+		"Stretched `s1    t1` " + strings.Repeat("internationalization ", 4) + "`s2  t2` " + strings.Repeat("words justified ", 12) + "end.\n"
+	blockLines := []string{"echo a    b  c", "  two", "        eight", "名前   値", "    if x:", "        return  x   # 注"}
+	inlineWords := []string{"g    h", "p  q   r", "d   e", "s1    t1", "s2  t2"}
+	for _, c := range []struct {
+		name, header string
+		background   any
+	}{
+		{"既定", "", "#F5F5F5"},
+		{"背景なし", "", false},
+		{"generateactualtext なし", "```{=latex}\n\\XeTeXgenerateactualtext=0\n```\n\n", "#F5F5F5"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			input := filepath.Join(dir, "test.reportmd")
+			output := filepath.Join(dir, "test.pdf")
+			os.WriteFile(input, []byte(c.header+block+"\n"+inline), 0o644)
+			cfg := config.Default()
+			if c.background == false {
+				cfg.Code.Background = false
+			}
+			if _, err := Run(Options{Input: input, Output: output, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("pdftotext", "-raw", output, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := "\n" + string(out)
+			for _, line := range blockLines {
+				if !strings.Contains(text, "\n"+line+"\n") {
+					t.Errorf("コードブロックの行 %q が取り出せない", line)
+				}
+			}
+			for _, word := range inlineWords {
+				if !strings.Contains(text, word) {
+					t.Errorf("文中のコード %q が取り出せない", word)
+				}
+			}
+			if t.Failed() {
+				t.Logf("取り出した文字:\n%s", text)
+			}
+		})
+	}
+}
