@@ -1901,3 +1901,22 @@ func TestTableInTableFootnote(t *testing.T) {
 		}
 	}
 }
+
+// 見出しの数式に \times などの記号や、しおりの文字にできない命令があっても、PDF ができる
+// （hyperref は、unicode-math の記号をしおりの文字に変換できず、止まる）。
+func TestHeadingMath(t *testing.T) {
+	latexReady(t)
+	math := []string{
+		`1 \times 2`, `a \ne b`, `\alpha`, `\Omega`, `\sum_{i=1}^n x_i`, `\int_0^1 f(x)\,dx`, `\infty`, `\partial`, `a \le b`, `x^2`,
+		`\frac{1}{2}`, `\sqrt{2}`, `\mathbb{R}`, `\mathcal{L}`, `\hat{x}`, `\vec{v}`, `\lVert x \rVert`, `\left\{ a \right\}`,
+		`\begin{pmatrix} 1 & 2 \end{pmatrix}`, `f'(x)`, `50\%`, `\forall x \exists y`, `\boldsymbol{\beta}`, `\operatorname{rank} A`, `10~\mathrm{m/s}`,
+	}
+	var text strings.Builder
+	for i, m := range math {
+		fmt.Fprintf(&text, "%s 見出し $%s$ の話\n\n本文。\n\n", strings.Repeat("#", i%4+1), m)
+		fmt.Fprintf(&text, "#1 番号つき $%s$\n\n本文。\n\n", m)
+	}
+	text.WriteString("# 太字の **$\\gamma$** と、脚注[^1]\n\n本文。\n\n[^1]: 注の $\\epsilon$。\n")
+	// 生の LaTeX で出した目次にも、見出しの数式が入る
+	buildPDF(t, "```{=latex}\n\\tableofcontents\n```\n\n"+text.String(), config.Default())
+}
