@@ -1783,7 +1783,7 @@ func TestPDFHyphenatedWordKeepsFirstHalf(t *testing.T) {
 		t.Skip("pdftotext が見つかりません")
 	}
 	const n = 60
-	pdf := buildPDF(t, "```{=latex}\n\\hyphenpenalty=50\n```\n\n"+strings.Repeat("command-line a internationalization-ready of ", n)+"\n", config.Default())
+	pdf := buildPDF(t, "```{=latex}\n\\hyphenpenalty=50 \\emergencystretch=3em\n```\n\n"+strings.Repeat("command-line considerable a internationalization-ready of considerable ", n)+"\n", config.Default())
 	out, err := exec.Command("pdftotext", "-layout", "-enc", "UTF-8", pdf, "-").Output()
 	if err != nil {
 		t.Fatal(err)
