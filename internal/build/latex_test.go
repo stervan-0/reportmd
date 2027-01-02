@@ -1917,5 +1917,6 @@ func TestHeadingMath(t *testing.T) {
 		fmt.Fprintf(&text, "#1 番号つき $%s$\n\n本文。\n\n", m)
 	}
 	text.WriteString("# 太字の **$\\gamma$** と、脚注[^1]\n\n本文。\n\n[^1]: 注の $\\epsilon$。\n")
-	buildPDF(t, text.String(), config.Default())
+	// 生の LaTeX で出した目次にも、見出しの数式が入る
+	buildPDF(t, "```{=latex}\n\\tableofcontents\n```\n\n"+text.String(), config.Default())
 }

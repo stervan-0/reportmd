@@ -635,7 +635,9 @@ end
 
 -- 数式を、しおりに出す文字にする（1 \times 2 -> 1 × 2）。表にない命令は、TeX の書き方のまま残す
 local function bookmark_math(tex)
-  local text, count = tex:gsub('\\(%a+)', bookmark_symbols), nil
+  local text = tex:gsub('\\left%s*%.', ''):gsub('\\right%s*%.', '') -- 何も書かない括弧
+  text = text:gsub('\\(%a+)', bookmark_symbols)
+  local count = nil
   repeat -- 入れ子（\mathbf{\mathit{A}}）は、外側から順に外す
     count = 0
     text = text:gsub('\\(%a+)%s*(%b{})', function(name, body)
@@ -645,12 +647,13 @@ local function bookmark_math(tex)
       end
     end)
   until count == 0
-  text = text:gsub('\\[,:;> ]', ' '):gsub('\\!', ''):gsub('~', ' '):gsub('\\([%%&#$_])', '%1')
+  text = text:gsub('\\[,:;> ]', ' '):gsub('\\!', ''):gsub('~', ' '):gsub('\\([%%&#$_{}])', '%1')
   return (text:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', ''))
 end
 
+-- smart を外すのは、しおりの文字の “ ” を `` '' にしないため
 local function inline_latex(inline)
-  return (pandoc.write(pandoc.Pandoc({ pandoc.Plain({ inline }) }), 'latex'):gsub('%s+$', ''))
+  return (pandoc.write(pandoc.Pandoc({ pandoc.Plain({ inline }) }), 'latex-smart'):gsub('%s+$', ''))
 end
 
 -- 番号なしの見出しの数式に、しおり用の文字を付ける。Pandoc は、番号なしの見出しを \addcontentsline で

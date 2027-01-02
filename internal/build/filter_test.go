@@ -102,6 +102,8 @@ var filterCases = []filterCase{
 		has: []string{`\addcontentsline{toc}{section}{大きさ \texorpdfstring{\(1 \times 2\)}{1 × 2} の\emph{\texorpdfstring{\(\alpha\)}{α}}}`}},
 	{name: "しおり用の文字：書体・空き・関数の命令は外し、ほかは TeX のまま", rmd: "## $\\mathrm{H_2O}$、$\\text{最大}\\,x$、$\\sin\\theta$、$\\left(\\mathbf{\\mathit{A}}\\right)$、$\\frac{1}{2}$、$50\\%$、$\\foo\\in\\mathbb{R}$\n", format: "latex",
 		has: []string{`{H\_2O}`, `{最大 x}`, `{sinθ}`, `{(A)}`, `{\textbackslash frac\{1\}\{2\}}`, `{50\%}`, `{\textbackslash foo∈R}`}},
+	{name: "しおり用の文字：波括弧・見えない括弧・引用符", rmd: "# $\\{a\\}$、$\\left\\{x\\mid x>0\\right\\}$、$\\left.y\\right|$、$\\text{“日本”と’}$\n", format: "latex",
+		has: []string{`{\{a\}}`, `{\{x\textbar{} x\textgreater0\}}`, `{y\textbar{}}`, `{“日本”と’}}`}},
 	{name: "番号つきの見出しの数式は変えない（Pandoc がしおり用の文字を付ける）", rmd: "#1 $1 \\times 2$\n", format: "latex", has: []string{`\section{\texorpdfstring{\(1 \times 2\)}{1 \textbackslash times 2}}`}},
 	{name: "HTML の番号なしの見出しの数式は変えない", rmd: "# $1 \\times 2$\n", format: "html", hasNot: []string{"texorpdfstring"}},
 
