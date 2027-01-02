@@ -27,7 +27,8 @@
 \AddToHook{begindocument/end}{%
   % 「-」の前の区切りは空の箱にする。\kern だと、TeX がハイフン付きの語の前半（command-line の command）を行末で分割する
   \reportmd@actualtext{\hbox{}}{\-}{}%
-  \reportmd@actualtext{\kern\z@}{\|}{\_\~¨¯´¸‐‑‒‵⁚⁝ΩK∕➡⓪⓿①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿}%
+  \reportmd@actualtext{\kern\z@}{\`}{}%
+  \reportmd@actualtext{\kern\z@}{\|}{\_\~¨¯´¸‐‑‒‵⁚⁝∕➡⓪⓿①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿}%
   \XeTeXinterchartoks\reportmd@class\reportmd@class={\kern\z@}% 「||」も1文字ずつにする（「--」は、本文で「–」になるので分けない）
   % 本文の「…」（Pandoc が \ldots にする）は、xeCJK が文字クラスを使わずに組むので、命令で切り替える
   \expandafter\let\expandafter\reportmd@ellipsis\csname TU\string\textellipsis\endcsname
@@ -45,6 +46,7 @@
 \setlength{\reportmdchar}{10.5pt}
 \setlength{\parindent}{10.5pt}
 % 英単語を行末で分割しない（「-」を入れず、単語ごと次の行に送る）。そのままでは収まらない段落だけ、単語の間を広げて、はみ出しを防ぐ
+% （コードブロックの折り返しには及ぼさない。表では、列に収まらない単語だけを分割する）
 \hyphenpenalty=10000
 \setlength{\emergencystretch}{10\reportmdchar}
 \linespread{1.5}
@@ -202,7 +204,7 @@
 \usepackage{xltabular}
 \makeatletter
 % 表の文字の書式（文字サイズ・行の高さ・セルの余白）
-\newcommand{\reportmdtablefont}{\linespread{1}\fontsize{10.5pt}{12.6pt}\selectfont\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.3}}
+\newcommand{\reportmdtablefont}{\hyphenpenalty=9999 \linespread{1}\fontsize{10.5pt}{12.6pt}\selectfont\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.3}}
 % 表の配置（中央・左）。引用・箇条書きの中では、その字下げの内側に置く。
 % 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
 % 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
@@ -309,6 +311,10 @@
 \renewenvironment{Shaded}{}{}
 \fi
 \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,listparameters={\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}}}
+% 折り返しの記号 ⌋ の付く所は \hyphenpenalty が効くので、本文の設定（分割しない）を、コードの中では標準の値に戻す
+\makeatletter
+\g@addto@macro\FV@BreakLinesIndentationHook{\hyphenpenalty=50 }
+\makeatother
 % 表のセルの脚注の中のコードブロック（filter.lua）。reportmdsavecode の中のコードブロックは、出力せずに名前（番号）を付けて
 % 保存し（fancyvrb の SaveVerbatim）、\reportmdusecode{番号} で、保存したコードを組む。行番号などの指定（\FV@KeyValues）は、
 % SaveVerbatim では残らないので、一緒に保存する

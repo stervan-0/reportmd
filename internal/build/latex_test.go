@@ -1702,7 +1702,7 @@ func pdfActualTexts(t *testing.T, pdf string) []string {
 // 英単語ごとに付くと、PDF ビューアが単語の中の文字の位置を決められず、範囲選択の色が文字とずれる。
 func TestPDFActualTextPerCharacter(t *testing.T) {
 	latexReady(t)
-	pdf := buildPDF(t, "# Settings の `git --version`\n\n本文の Ubuntu と **GitHub-Actions** と `docker run --rm x || y` と日本語です。\n\n"+
+	pdf := buildPDF(t, "# Settings の `git --version`\n\n本文の Ubuntu と OK と **GitHub-Actions** と `docker run --rm x || y` と日本語です。\n\n"+
 		"```\ngit --version | shasum -a 256\n```\n\n```sh\ngit --version | grep -v foo || echo $HOME\n```\n", config.Default())
 	count := map[string]int{}
 	for _, text := range pdfActualTexts(t, pdf) {
@@ -1720,16 +1720,113 @@ func TestPDFSharedGlyphTextAsWritten(t *testing.T) {
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext が見つかりません")
 	}
-	pdf := buildPDF(t, "# 見出し-a\\_b\n\n10〜20\n\nfile\\_name\n\nx\\~y\n\nx‑y\n\n文中の `a①b` です。\n\n```\n①②⑩❶〜…逸脱⓪➡∕\n```\n", config.Default())
+	pdf := buildPDF(t, "# 見出し-a\\_b \"foo\"\n\n10〜20\n\nfile\\_name\n\nx\\~y\n\nx‑y\n\n文中の `a①b` です。\n\n```\n①②⑩❶〜…逸脱⓪➡∕\n```\n", config.Default())
 	out, err := exec.Command("pdftotext", "-enc", "UTF-8", pdf, "-").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.ReplaceAll(string(out), " ", "")
-	for _, want := range []string{"見出し-a_b", "10〜20", "file_name", "x~y", "a①b", "①②⑩❶〜…逸脱⓪➡∕", "x‑y"} {
+	for _, want := range []string{"見出し-a_b``foo", "10〜20", "file_name", "x~y", "a①b", "①②⑩❶〜…逸脱⓪➡∕", "x‑y"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q が取り出せない:\n%s", want, got)
 		}
+	}
+}
+
+type pdfWord struct {
+	text        string
+	left, right float64
+}
+
+// pdfWords は、PDF の語とその左右の端（pt）を返す
+func pdfWords(t *testing.T, pdf string) []pdfWord {
+	t.Helper()
+	out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []pdfWord
+	for _, m := range regexp.MustCompile(`<word xMin="([0-9.]+)"[^>]* xMax="([0-9.]+)"[^>]*>([^<]*)<`).FindAllStringSubmatch(string(out), -1) {
+		left, _ := strconv.ParseFloat(m[1], 64)
+		right, _ := strconv.ParseFloat(m[2], 64)
+		words = append(words, pdfWord{m[3], left, right})
+	}
+	return words
+}
+
+// checkRightMargin は、文字が右の余白（既定の設定）にはみ出していないことを確かめる
+func checkRightMargin(t *testing.T, pdf string) {
+	t.Helper()
+	const right = 595.28 - 25*72/25.4 // A4 の幅から、既定の右の余白を引いた位置
+	for _, w := range pdfWords(t, pdf) {
+		if w.right > right+3 { // 行末の「-」は、microtype が余白に少し出す
+			t.Errorf("%q が右の余白にはみ出した（%.1f > %.1f）", w.text, w.right, right)
+		}
+	}
+}
+
+// コードブロックでは、空白のない長い行も枠の中で折り返す（本文の英単語を分割しない設定を、折り返しに及ぼさない）。
+func TestPDFLongCodeLineWraps(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	code := "https://example.com/" + strings.Repeat("abcdef/", 30) + "\n" + strings.Repeat("日本語", 40) + "\n"
+	pdf := buildPDF(t, "```\n"+code+"```\n\n```sh\n"+strings.Repeat(`"$A"`, 50)+"\n```\n", config.Default())
+	checkRightMargin(t, pdf)
+}
+
+// 分割を許す所でも、ハイフン付きの語の前半（command-line の command）は分割しない（「-」の前の区切りを空の箱にしているため）。
+func TestPDFHyphenatedWordKeepsFirstHalf(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	const n = 60
+	pdf := buildPDF(t, "```{=latex}\n\\hyphenpenalty=50\n```\n\n"+strings.Repeat("command-line a internationalization-ready of ", n)+"\n", config.Default())
+	out, err := exec.Command("pdftotext", "-layout", "-enc", "UTF-8", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"command-", "internationalization-"} {
+		if c := strings.Count(string(out), word); c != n {
+			t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, n, c, out)
+		}
+	}
+}
+
+// 表の狭い列では、列に収まらない英単語だけを分割し、隣の列に重ねない。収まる単語は分割しない。
+func TestPDFNarrowColumnWords(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	table := "| 左 | 右 |\n|---|------------------|\n| the internationalization of a word | 右列" + strings.Repeat("の長い説明", 20) + " |\n"
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Table.Width = width
+			words := pdfWords(t, buildPDF(t, table, cfg))
+			column := 0.0
+			for _, w := range words {
+				if strings.HasPrefix(w.text, "右列") {
+					column = w.left
+				}
+			}
+			if column == 0 {
+				t.Fatalf("右の列が見つからない: %v", words)
+			}
+			whole := false
+			for _, w := range words {
+				if w.left < column && w.right > column {
+					t.Errorf("%q が右の列（%.1f）に重なった（右端 %.1f）", w.text, column, w.right)
+				}
+				whole = whole || w.text == "word"
+			}
+			if !whole {
+				t.Errorf("列に収まる word が分割された: %v", words)
+			}
+		})
 	}
 }
 
@@ -1756,16 +1853,7 @@ func TestPDFHyphenation(t *testing.T) {
 					t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, want, c, got)
 				}
 			}
-			bbox, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
-			if err != nil {
-				t.Fatal(err)
-			}
-			const right = 595.28 - 25*72/25.4 // A4 の幅から、既定の右の余白を引いた位置
-			for _, m := range regexp.MustCompile(`xMax="([0-9.]+)"[^>]*>([^<]*)<`).FindAllStringSubmatch(string(bbox), -1) {
-				if x, _ := strconv.ParseFloat(m[1], 64); x > right+3 { // 行末の「-」は、microtype が余白に少し出す
-					t.Errorf("%q が右の余白にはみ出した（%.1f > %.1f）", m[2], x, right)
-				}
-			}
+			checkRightMargin(t, pdf)
 			for _, actual := range pdfActualTexts(t, pdf) {
 				if actual != "-" {
 					t.Fatalf("ActualText は「-」だけに付ける: %q", actual)
