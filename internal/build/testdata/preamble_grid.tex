@@ -6,9 +6,38 @@
 \setCJKmainfont{IPAexMincho}[AutoFakeBold=2.5]
 \setmonofont{Noto Sans Mono CJK JP}
 \setCJKmonofont{Noto Sans Mono CJK JP}
-% PDF からコピーした文字を、書いたとおりにする。等幅フォントが「-」と「‑」、「|」と「￨」のように
-% 別の文字に同じ字形を使っていても、字形ごとに元の文字（ActualText）を PDF に書いておく
-\XeTeXgenerateactualtext=1
+% PDF からコピーした文字を、書いたとおりにする。フォントは「-」と「‑」、「|」と「￨」のように、別の文字に同じ字形を
+% 使うことがあるので、そのような文字（既定のフォントで調べたもの）にだけ、1文字ずつ元の文字（ActualText）を PDF に書く。
+% 文書全体で有効にすると、英単語ごとに1つの ActualText になり、範囲選択の色が文字とずれる。
+\makeatletter
+% 欧文として組む文字：\reportmd@actualtext{区切り}{文字}{同じ種類の文字の並び} は、元の文字クラスの動作（xeCJK のアキなど）を引き継ぎ、
+% 前後の文字との間で ActualText を切り替えるクラスを作る。区切りと \kern は、前後の文字と1つの語にまとめられるのを防ぐ
+\newcommand{\reportmd@actualtextpair}[2]{%
+  \XeTeXinterchartoks#1\reportmd@class=\expandafter{\the\XeTeXinterchartoks#1\reportmd@base#2\XeTeXgenerateactualtext\@ne}%
+  \toks@=\expandafter{\the\XeTeXinterchartoks\reportmd@base#1}%
+  \edef\reportmd@next{\XeTeXinterchartoks\reportmd@class#1={\XeTeXgenerateactualtext\z@\kern\z@\the\toks@}}\reportmd@next}
+\newcommand{\reportmd@actualtext}[3]{%
+  \chardef\reportmd@base=\XeTeXcharclass`#2\relax
+  \newXeTeXintercharclass\reportmd@class
+  \count@\z@
+  \loop\reportmd@actualtextpair\count@{#1}\advance\count@\@ne\ifnum\count@<\reportmd@class\repeat
+  \reportmd@actualtextpair\e@alloc@intercharclass@top{#1}
+  \@tfor\reportmd@char:=#2#3\do{\XeTeXcharclass\expandafter`\reportmd@char=\reportmd@class}}
+% xeCJK は本文の始まりで、自分の知らないクラスの動作を書き換えるので、その後で作る
+\AddToHook{begindocument/end}{%
+  % 「-」の前の区切りは空の箱にする。\kern だと、TeX がハイフン付きの語の前半（command-line の command）を行末で分割する
+  \reportmd@actualtext{\hbox{}}{\-}{}%
+  \reportmd@actualtext{\kern\z@}{\`}{}%
+  \reportmd@actualtext{\kern\z@}{\|}{\_\~¨¯´¸‐‑‒‵⁚⁝∕➡⓪⓿①②③④⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿}%
+  \XeTeXinterchartoks\reportmd@class\reportmd@class={\kern\z@}% 「||」も1文字ずつにする（「--」は、本文で「–」になるので分けない）
+  % 本文の「…」（Pandoc が \ldots にする）は、xeCJK が文字クラスを使わずに組むので、命令で切り替える
+  \expandafter\let\expandafter\reportmd@ellipsis\csname TU\string\textellipsis\endcsname
+  \protected\@namedef{TU\string\textellipsis}{\begingroup\kern\z@\XeTeXgenerateactualtext\@ne\reportmd@ellipsis\kern\z@\endgroup}}
+% 和文として組む文字：xeCJK が1文字ずつ組む命令で切り替える（文字の後ろに命令を置くと、次の文字との間のアキが変わる）
+\@tfor\reportmd@char:=〜…·‧逸朓\do{\@namedef{reportmd@actualtext@\reportmd@char}{}}
+\renewcommand{\CJKsymbol}[1]{\XeTeXgenerateactualtext\ifcsname reportmd@actualtext@\detokenize{#1}\endcsname\@ne\else\z@\fi#1}
+\renewcommand{\CJKpunctsymbol}{\CJKsymbol}
+\makeatother
 % コード（等幅）の中では、欧文と和文のあいだにアキを入れない（mcp__名前__ツール のような名前を、書いたとおりに出す）
 \NewCommandCopy{\reportmdttfamily}{\ttfamily}
 \DeclareRobustCommand{\ttfamily}{\reportmdttfamily\xeCJKsetup{CJKecglue={}}}
@@ -16,6 +45,10 @@
 \newlength{\reportmdchar}
 \setlength{\reportmdchar}{10.5pt}
 \setlength{\parindent}{10.5pt}
+% 英単語を行末で分割しない（「-」を入れず、単語ごと次の行に送る）。そのままでは収まらない段落だけ、単語の間を広げて、はみ出しを防ぐ
+% （コードブロックの折り返しには及ぼさない。表では、列に収まらない単語だけを分割する）
+\hyphenpenalty=10000
+\setlength{\emergencystretch}{10\reportmdchar}
 \linespread{1.5}
 \makeatletter
 \renewcommand\normalsize{\@setfontsize\normalsize{10.5pt}{12.6pt}}
@@ -171,7 +204,7 @@
 \usepackage{xltabular}
 \makeatletter
 % 表の文字の書式（文字サイズ・行の高さ・セルの余白）
-\newcommand{\reportmdtablefont}{\linespread{1}\fontsize{10.5pt}{12.6pt}\selectfont\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.3}}
+\newcommand{\reportmdtablefont}{\hyphenpenalty=9999 \linespread{1}\fontsize{10.5pt}{12.6pt}\selectfont\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.3}}
 % 表の配置（中央・左）。引用・箇条書きの中では、その字下げの内側に置く。
 % 表の前後の空きは、center 環境で組んでいたときと同じにする（\topsep と \partopsep（前は \parskip も）を \addvspace で入れ、
 % 表の最初の行（キャプション、なければ表の上端）と前の行の間は、本文の行送り。足りなければ \lineskip）。
@@ -281,6 +314,10 @@
 \renewenvironment{Shaded}{}{}
 \fi
 \RecustomVerbatimEnvironment{verbatim}{Verbatim}{breaklines,breakanywhere,listparameters={\setlength{\topsep}{0pt}\setlength{\partopsep}{0pt}}}
+% 折り返しの記号 ⌋ の付く所は \hyphenpenalty が効くので、本文の設定（分割しない）を、コードの中では標準の値に戻す
+\makeatletter
+\g@addto@macro\FV@BreakLinesIndentationHook{\hyphenpenalty=50 }
+\makeatother
 % 表のセルの脚注の中のコードブロック（filter.lua）。reportmdsavecode の中のコードブロックは、出力せずに名前（番号）を付けて
 % 保存し（fancyvrb の SaveVerbatim）、\reportmdusecode{番号} で、保存したコードを組む。行番号などの指定（\FV@KeyValues）は、
 % SaveVerbatim では残らないので、一緒に保存する

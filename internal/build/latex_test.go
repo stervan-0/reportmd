@@ -1,20 +1,25 @@
 package build
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"reportmd/internal/config"
 )
@@ -1657,6 +1662,243 @@ func TestPDFCodeTextAsWritten(t *testing.T) {
 			t.Errorf("%U が含まれる:\n%s", []rune(bad)[0], got)
 		}
 	}
+}
+
+// pdfActualTexts は、PDF に書かれた ActualText を、出てきた順に返す
+func pdfActualTexts(t *testing.T, pdf string) []string {
+	t.Helper()
+	data, err := os.ReadFile(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, stream := range regexp.MustCompile(`(?s)stream\r?\n(.*?)endstream`).FindAllSubmatch(data, -1) {
+		r, err := zlib.NewReader(bytes.NewReader(stream[1]))
+		if err != nil {
+			continue // 圧縮していないもの
+		}
+		content, _ := io.ReadAll(r)
+		for _, m := range regexp.MustCompile(`(?s)/ActualText\s*\(((?:\\.|[^\\)])*)\)`).FindAllSubmatch(content, -1) {
+			raw := regexp.MustCompile(`(?s)\\([0-7]{1,3}|.)`).ReplaceAllFunc(m[1], func(b []byte) []byte {
+				if n, err := strconv.ParseUint(string(b[1:]), 8, 8); err == nil {
+					return []byte{byte(n)}
+				}
+				return b[1:]
+			})
+			if rest, ok := bytes.CutPrefix(raw, []byte{0xFE, 0xFF}); ok { // UTF-16BE
+				var units []uint16
+				for i := 0; i+1 < len(rest); i += 2 {
+					units = append(units, uint16(rest[i])<<8|uint16(rest[i+1]))
+				}
+				raw = []byte(string(utf16.Decode(units)))
+			}
+			texts = append(texts, string(raw))
+		}
+	}
+	return texts
+}
+
+// ActualText は、字形を共有する文字だけに、1文字ずつ付ける（issue #37）。
+// 英単語ごとに付くと、PDF ビューアが単語の中の文字の位置を決められず、範囲選択の色が文字とずれる。
+func TestPDFActualTextPerCharacter(t *testing.T) {
+	latexReady(t)
+	pdf := buildPDF(t, "# Settings の `git --version`\n\n本文の Ubuntu と OK と **GitHub-Actions** と `docker run --rm x || y` と日本語です。\n\n"+
+		"```\ngit --version | shasum -a 256\n```\n\n```sh\ngit --version | grep -v foo || echo $HOME\n```\n", config.Default())
+	count := map[string]int{}
+	for _, text := range pdfActualTexts(t, pdf) {
+		count[text]++
+	}
+	// 見出し 2、本文 1、文中のコード 2、コードブロック 3、色付きのコード 3
+	if want := map[string]int{"-": 11, "|": 6}; !reflect.DeepEqual(count, want) {
+		t.Errorf("ActualText は「-」と「|」に1文字ずつ付ける\n期待: %v\n結果: %v", want, count)
+	}
+}
+
+// 既定のフォントで別の文字と字形を共有する文字は、本文・見出し・コードのどこからコピーしても、書いたとおりになる。
+func TestPDFSharedGlyphTextAsWritten(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	pdf := buildPDF(t, "# 見出し-a\\_b \"foo\"\n\n10〜20\n\nfile\\_name\n\nx\\~y\n\nx‑y\n\n文中の `a①b` です。\n\n```\n①②⑩❶〜…逸脱⓪➡∕\n```\n", config.Default())
+	out, err := exec.Command("pdftotext", "-enc", "UTF-8", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.ReplaceAll(string(out), " ", "")
+	for _, want := range []string{"見出し-a_b``foo", "10〜20", "file_name", "x~y", "a①b", "①②⑩❶〜…逸脱⓪➡∕", "x‑y"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q が取り出せない:\n%s", want, got)
+		}
+	}
+}
+
+type pdfWord struct {
+	text        string
+	left, right float64
+}
+
+// pdfWords は、PDF の語とその左右の端（pt）を返す
+func pdfWords(t *testing.T, pdf string) []pdfWord {
+	t.Helper()
+	out, err := exec.Command("pdftotext", "-bbox", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var words []pdfWord
+	for _, m := range regexp.MustCompile(`<word xMin="([0-9.]+)"[^>]* xMax="([0-9.]+)"[^>]*>([^<]*)<`).FindAllStringSubmatch(string(out), -1) {
+		left, _ := strconv.ParseFloat(m[1], 64)
+		right, _ := strconv.ParseFloat(m[2], 64)
+		words = append(words, pdfWord{m[3], left, right})
+	}
+	return words
+}
+
+// checkRightMargin は、文字が右の余白（既定の設定）にはみ出していないことを確かめる
+func checkRightMargin(t *testing.T, pdf string) {
+	t.Helper()
+	const right = 595.28 - 25*72/25.4 // A4 の幅から、既定の右の余白を引いた位置
+	for _, w := range pdfWords(t, pdf) {
+		if w.right > right+3 { // 行末の「-」は、microtype が余白に少し出す
+			t.Errorf("%q が右の余白にはみ出した（%.1f > %.1f）", w.text, w.right, right)
+		}
+	}
+}
+
+// コードブロックでは、空白のない長い行も枠の中で折り返す（本文の英単語を分割しない設定を、折り返しに及ぼさない）。
+func TestPDFLongCodeLineWraps(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	code := "https://example.com/" + strings.Repeat("abcdef/", 30) + "\n" + strings.Repeat("日本語", 40) + "\n"
+	pdf := buildPDF(t, "```\n"+code+"```\n\n```sh\n"+strings.Repeat(`"$A"`, 50)+"\n```\n", config.Default())
+	checkRightMargin(t, pdf)
+}
+
+// 分割を許す所でも、ハイフン付きの語の前半（command-line の command）は分割しない（「-」の前の区切りを空の箱にしているため）。
+func TestPDFHyphenatedWordKeepsFirstHalf(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	const n = 60
+	pdf := buildPDF(t, "```{=latex}\n\\hyphenpenalty=50 \\emergencystretch=3em\n```\n\n"+strings.Repeat("command-line considerable a internationalization-ready of considerable ", n)+"\n", config.Default())
+	out, err := exec.Command("pdftotext", "-layout", "-enc", "UTF-8", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"command-", "internationalization-"} {
+		if c := strings.Count(string(out), word); c != n {
+			t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, n, c, out)
+		}
+	}
+}
+
+// 表の狭い列では、列に収まらない英単語だけを分割し、隣の列に重ねない。収まる単語は分割しない。
+func TestPDFNarrowColumnWords(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	table := "| 左 | 右 |\n|---|------------------|\n| the internationalization of a word | 右列" + strings.Repeat("の長い説明", 20) + " |\n"
+	for _, width := range []string{"auto", "full"} {
+		t.Run(width, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Table.Width = width
+			words := pdfWords(t, buildPDF(t, table, cfg))
+			column := 0.0
+			for _, w := range words {
+				if strings.HasPrefix(w.text, "右列") {
+					column = w.left
+				}
+			}
+			if column == 0 {
+				t.Fatalf("右の列が見つからない: %v", words)
+			}
+			whole := false
+			for _, w := range words {
+				if w.left < column && w.right > column {
+					t.Errorf("%q が右の列（%.1f）に重なった（右端 %.1f）", w.text, column, w.right)
+				}
+				whole = whole || w.text == "word"
+			}
+			if !whole {
+				t.Errorf("列に収まる word が分割された: %v", words)
+			}
+		})
+	}
+}
+
+// 英単語は行末で分割せず、次の行に送る（行は右の余白にはみ出さない）。ハイフン付きの語は、元の「-」の所でだけ折り返す。
+func TestPDFHyphenation(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	const n = 60
+	words := strings.TrimSpace(strings.Repeat("command-line considerable a internationalization-ready of considerable ", n))
+	for name, text := range map[string]string{
+		"本文": words, "リスト": "- " + words, "引用": "> " + words, "脚注": "本文[^1]\n\n[^1]: " + words,
+	} {
+		t.Run(name, func(t *testing.T) {
+			pdf := buildPDF(t, text+"\n", config.Default())
+			out, err := exec.Command("pdftotext", "-layout", "-enc", "UTF-8", pdf, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(out)
+			for word, want := range map[string]int{"command-": n, "internationalization-": n, "considerable": 2 * n} {
+				if c := strings.Count(got, word); c != want {
+					t.Errorf("%q が途中で分割された（%d 個のうち %d 個だけ残る）:\n%s", word, want, c, got)
+				}
+			}
+			checkRightMargin(t, pdf)
+			for _, actual := range pdfActualTexts(t, pdf) {
+				if actual != "-" {
+					t.Fatalf("ActualText は「-」だけに付ける: %q", actual)
+				}
+			}
+		})
+	}
+}
+
+// 本文の「…」は、Pandoc が \ldots にする。本文が Noto Serif CJK JP のように「…」と「⋯」で字形を共有するフォントでも、書いたとおりになる。
+func TestPDFEllipsisAsWritten(t *testing.T) {
+	latexReady(t)
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext が見つかりません")
+	}
+	cfg := config.Default()
+	cfg.Font.Main = "Noto Serif CJK JP"
+	if CheckFonts(cfg) != nil {
+		t.Skip("フォントがありません: " + cfg.Font.Main)
+	}
+	pdf := buildPDF(t, "待つ…と wait…more\n", cfg)
+	out, err := exec.Command("pdftotext", "-enc", "UTF-8", pdf, "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.ReplaceAll(string(out), " ", ""); !strings.Contains(got, "待つ…とwait…more") {
+		t.Errorf("「…」が取り出せない:\n%s", got)
+	}
+	if got := pdfActualTexts(t, pdf); !reflect.DeepEqual(got, []string{"…", "…"}) {
+		t.Errorf("ActualText は「…」に1文字ずつ付ける: %q", got)
+	}
+}
+
+// ActualText を付ける文字の前後のアキ（和文との間など）は、付けないときと同じにする。
+func TestActualTextKeepsSpacing(t *testing.T) {
+	latexReady(t)
+	var body strings.Builder
+	body.WriteString("```{=latex}\n\\makeatletter\n")
+	for _, text := range []string{"日本|日本", "日本-日本", "日本①日本", "終|。", "「-」", "a-b|c", "1--2", "日本-", "|日本", "「〜」…。日"} {
+		body.WriteString(`\setbox\z@\hbox{` + text + `}\setbox\tw@\hbox{\XeTeXcharclass` + "`" + `\-=\XeTeXcharclass` + "`" + `\/ \XeTeXcharclass` + "`" + `\|=\z@\XeTeXcharclass` + "`①=\\z@" +
+			`\let\CJKsymbol\@firstofone\let\CJKpunctsymbol\@firstofone ` + text + `}` +
+			`\dimen@\dimexpr\wd\z@-\wd\tw@\relax\ifdim\dimen@<\z@\dimen@-\dimen@\fi\ifdim\dimen@>.01pt \errmessage{` + text + `: \the\wd\z@, \the\wd\tw@}\fi` + "\n")
+	}
+	body.WriteString("\\makeatother\n```\n\n本文\n")
+	buildPDF(t, body.String(), config.Default()) // 幅が違えば、LaTeX のエラーでビルドに失敗する
 }
 
 // 脚注のある表がページの境目に来ても、体裁が崩れないこと。
